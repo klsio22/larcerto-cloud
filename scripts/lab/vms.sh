@@ -12,7 +12,7 @@ cmd_vms() {
     return 1
   fi
   if [[ ! -f "${CLOUDS_YAML}" ]]; then
-    echo "Falta: cloud/secrets/clouds.yaml (credencial do devops1) -> ./cloud/bootstrap.sh" >&2
+    echo "Falta: cloud/secrets/clouds.yaml (credencial do devops1) -> ./cloud/projeto.sh" >&2
     return 1
   fi
   if [[ ! -x "${OPENSTACK_BIN}" ]]; then

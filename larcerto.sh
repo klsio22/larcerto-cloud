@@ -22,6 +22,8 @@ source "${SCRIPT_DIR}/scripts/lab/install.sh"
 source "${SCRIPT_DIR}/scripts/lab/cert.sh"
 # shellcheck source=scripts/lab/vms.sh
 source "${SCRIPT_DIR}/scripts/lab/vms.sh"
+# shellcheck source=scripts/lab/limpa.sh
+source "${SCRIPT_DIR}/scripts/lab/limpa.sh"
 
 
 usage() {
@@ -32,7 +34,7 @@ Comandos:
   help           Mostra esta ajuda (-h, --help)
   venv           Cria o venv do Kolla (~/venvs/kolla) e o kolla-config/passwords.yml, se faltarem
                  (antes, uma vez: sudo apt install python3-venv python3-dev git gcc libffi-dev
-                  libssl-dev libdbus-glib-1-dev; o comando so mostra a linha, nao roda sudo)
+                  libssl-dev libdbus-glib-1-dev libnss3-tools; o comando so mostra a linha, nao roda sudo)
   prep           dummy0 + desativa OVS do host (antes do 1º deploy / após conflito OVS)
   dummy0         Cria/ativa interface dummy0 (neutron_external_interface)
   fix-ovs        Para OVS do host, limpa /run/openvswitch, remove containers OVS Kolla
@@ -44,13 +46,14 @@ Comandos:
   start          Sobe o lab já deployado (dummy0 + kolla-* + ext-net + fix-wired)
   ext-net        IP 172.24.4.1/24 na br-ex + NAT: floating IPs alcançáveis do host [--down]
   dns-host       Split DNS do host: larcerto.com.br -> VM dns [<ip>|--down]
-  all            Sobe o projeto inteiro, sem apagar nada [--from <etapa>]
-                 (etapas: prep prechecks deploy post-deploy prereqs start bootstrap terraform nuvem
-                  app dns-host checks cert-cloud deploy-https https-cloud)
+  all            Sobe o projeto inteiro, sem apagar dados, numa maquina nova ou ja instalada [--from <etapa>]
+                 (etapas: venv prep bootstrap-servers limpa-kolla prechecks deploy post-deploy prereqs
+                  start projeto terraform nuvem app dns-host checks cert-cloud deploy-https https-cloud)
+                 venv e bootstrap-servers pulam o que ja esta pronto; limpa-kolla tira um Kolla quebrado
                  Continuar de uma etapa: ./larcerto.sh all --from <etapa>
-                 Maquina nova: rode antes ./larcerto.sh venv e ./larcerto.sh bootstrap
+                 Antes, uma vez por maquina: a linha sudo apt install do venv (acima)
   install-app    Confere pre-requisitos e sobe nuvem + app em sequencia [--from <etapa>]
-                 (etapas: prereqs start bootstrap terraform nuvem app dns-host checks)
+                 (etapas: prereqs start projeto terraform nuvem app dns-host checks)
   start-app      Religa uma instalacao existente (VMs SHUTOFF, dns-host, checks)
   recreate-app   Apaga e recria as VMs da app e roda os checks; mostra o tempo [--yes]
                  (etapas: prereqs start destroy terraform nuvem app dns-host checks)
@@ -68,15 +71,17 @@ Comandos:
                  trust: importa a CA nos bancos NSS do navegador (sem sudo)
                  cloud: certificado do Horizon (https://cloud.larcerto.com.br), emitido na VM ca e
                         servido pelo HAProxy do Kolla na 443 (root; depois, uma vez: deploy)
-  deploy | bootstrap | prechecks | post-deploy | stop-kolla
-                 Comandos Kolla (scripts/kolla/kolla.sh):
+  limpa-kolla    Apaga containers do Kolla sem imagem e encerra processos orfaos do Kolla
+                 (volumes ficam; depois: ./larcerto.sh all --from prechecks)
+  deploy | bootstrap-servers | prechecks | post-deploy | stop-kolla
+                 Comandos Kolla (scripts/kolla/kolla.sh); bootstrap e o nome antigo do bootstrap-servers:
                  (deploy / post-deploy: depois corre fix-wired e ext-net automaticamente)
 
 Exemplos:
   chmod +x larcerto.sh
   ./larcerto.sh venv
   ./larcerto.sh prep
-  ./larcerto.sh bootstrap && ./larcerto.sh prechecks && ./larcerto.sh deploy
+  ./larcerto.sh bootstrap-servers && ./larcerto.sh prechecks && ./larcerto.sh deploy
   ./larcerto.sh post-deploy
   ./larcerto.sh test-ovs
   ./larcerto.sh fix-wired
@@ -110,7 +115,13 @@ case "${ACTION}" in
   clear-all) clear_all "$@" ;;
   cert) cert_main "$@" ;;
   vms) cmd_vms "$@" ;;
-  deploy|bootstrap|prechecks|post-deploy) cmd_kolla "${ACTION}" "$@" ;;
+  bootstrap-servers) cmd_kolla bootstrap "$@" ;;
+  bootstrap)
+    echo "AVISO: bootstrap agora e bootstrap-servers (o nome do Kolla); rodando o mesmo" >&2
+    cmd_kolla bootstrap "$@"
+    ;;
+  limpa-kolla) cmd_limpa_kolla "$@" ;;
+  deploy|prechecks|post-deploy) cmd_kolla "${ACTION}" "$@" ;;
   stop-kolla) cmd_kolla stop "$@" ;;
   *)
     echo "Comando desconhecido: ${ACTION}" >&2

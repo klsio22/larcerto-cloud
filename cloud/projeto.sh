@@ -3,7 +3,7 @@
 #   rede externa public, flavor ds1G, imagem ubuntu-22.04, projeto larcerto,
 #   grupo devops + usuario devops1 (member) e quotas.
 # Gera cloud/secrets/clouds.yaml (fora do git) para o Terraform/CLI como devops1.
-# Uso: ./cloud/bootstrap.sh
+# Uso: ./cloud/projeto.sh (ou a etapa projeto do ./larcerto.sh all / install-app)
 set -euo pipefail
 
 CLOUD_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -153,7 +153,7 @@ os quota set --instances 10 --cores 16 --ram 8192 --floating-ips 10 "${PROJECT}"
 auth_url="$(os endpoint list --service identity --interface public -f value -c URL | head -1)"
 clouds_file="${SECRETS_DIR}/clouds.yaml"
 (umask 077 && cat >"${clouds_file}" <<EOF
-# Gerado por cloud/bootstrap.sh - NAO commitar.
+# Gerado por cloud/projeto.sh - NAO commitar.
 clouds:
   larcerto-devops1:
     auth:

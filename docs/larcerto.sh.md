@@ -14,10 +14,11 @@ Código: [`../larcerto.sh`](../larcerto.sh). O `larcerto.sh` só carrega os mód
 | [`scripts/lab/rede.sh`](../scripts/lab/rede.sh) | `larcerto.sh` | `dummy0` (e `dummy1`, a rede do host), `fix-wired`, `ext-net`, `dns-host` |
 | [`scripts/lab/ovs.sh`](../scripts/lab/ovs.sh) | `larcerto.sh` | `fix-ovs`, `test-ovs` e leitura das portas da `br-ex` |
 | [`scripts/lab/ciclo.sh`](../scripts/lab/ciclo.sh) | `larcerto.sh` | `prep`, `status`, `start`, `stop`, `fix-horizon` |
-| [`scripts/lab/install.sh`](../scripts/lab/install.sh) | `larcerto.sh` | `all` (15 etapas, `--from`), `install-app` (8 etapas, `--from`), `start-app` (religa a instalação), `recreate-app` (apaga e recria a infra da app) |
+| [`scripts/lab/install.sh`](../scripts/lab/install.sh) | `larcerto.sh` | `all` (18 etapas, `--from`), `install-app` (8 etapas, `--from`), `start-app` (religa a instalação), `recreate-app` (apaga e recria a infra da app) |
 | [`scripts/lab/cert.sh`](../scripts/lab/cert.sh) | `larcerto.sh` | `cert` (`status`, `renew`, `renew --new-ca`, `trust`, `cloud`) do certificado da LarCerto e do Horizon |
+| [`scripts/lab/limpa.sh`](../scripts/lab/limpa.sh) | `larcerto.sh` | `limpa-kolla` (e a etapa do `all`): containers do Kolla sem imagem e processos órfãos do Kolla |
 | [`scripts/lab/vms.sh`](../scripts/lab/vms.sh) | `larcerto.sh` | `vms`: lista as VMs do projeto `larcerto` (só leitura) |
-| [`scripts/kolla/kolla.sh`](../scripts/kolla/kolla.sh) | wrapper Kolla removido | `bootstrap`, `prechecks`, `deploy`, `post-deploy`, `stop-kolla` |
+| [`scripts/kolla/kolla.sh`](../scripts/kolla/kolla.sh) | wrapper Kolla removido | `bootstrap-servers`, `prechecks`, `deploy`, `post-deploy`, `stop-kolla` |
 | [`scripts/kolla/zorin_facts.py`](../scripts/kolla/zorin_facts.py) | wrapper Kolla removido | facts do Zorin para o Kolla |
 
 Os arquivos de `scripts/` só definem funções e variáveis: nada roda ao carregá-los.
@@ -65,8 +66,8 @@ Leem `globals.yml` via `read_globals`:
 - `network_iface` — `network_interface` (default `dummy1`).
 - `is_virtual_iface` — interface sem placa por trás (sem `/sys/class/net/<if>/device`; `SYS_CLASS_NET` troca a pasta nos testes).
 - `host_net_cidr` — IP do host na rede do VIP: `<3 primeiros octetos do VIP>.1/24` (`10.99.0.1/24`).
-- `kolla_check_hostname` (`scripts/kolla/kolla.sh`) — antes do `prechecks` e do `deploy`, só leitura: o hostname (nome curto) tem de resolver (`getent ahostsv4`) só para o primeiro IPv4 do `network_interface`, como exige o precheck do rabbitmq. Senão: `Erro: o hostname ... resolve para ...` + `Rode ./larcerto.sh bootstrap` e sai 1, sem chamar o kolla-ansible. Sem IP na interface, não checa.
-- `host_net_up` — com `network_interface` `dummy*`: cria a interface, põe `host_net_cidr` (sem duplicar), liga o `multicast` (o VRRP do keepalived precisa; sem ele o keepalived desliga o VIP, e se o keepalived já estiver no ar é reiniciado) e sobe; placa física: nada. Chamado pelo `dummy0`, `prep` e `start`, e antes do kolla-ansible no `bootstrap`, `prechecks` e `deploy` (máquina nova sem `prep`).
+- `kolla_check_hostname` (`scripts/kolla/kolla.sh`) — antes do `prechecks` e do `deploy`, só leitura: o hostname (nome curto) tem de resolver (`getent ahostsv4`) só para o primeiro IPv4 do `network_interface`, como exige o precheck do rabbitmq. Senão: `Erro: o hostname ... resolve para ...` + `Rode ./larcerto.sh bootstrap-servers` e sai 1, sem chamar o kolla-ansible. Sem IP na interface, não checa.
+- `host_net_up` — com `network_interface` `dummy*`: cria a interface, põe `host_net_cidr` (sem duplicar), liga o `multicast` (o VRRP do keepalived precisa; sem ele o keepalived desliga o VIP, e se o keepalived já estiver no ar é reiniciado) e sobe; placa física: nada. Chamado pelo `dummy0`, `prep` e `start`, e antes do kolla-ansible no `bootstrap-servers`, `prechecks` e `deploy` (máquina nova sem `prep`).
 - `uplink_iface` — placa da rota padrão (`ip route get 1.1.1.1`): saída do NAT das VMs.
 - `external_iface` — `neutron_external_interface` (default `dummy0`).
 - `vip_address` — `kolla_internal_vip_address` (default `10.99.0.250`).
@@ -109,15 +110,17 @@ Chama `kolla_run <ação>` de [`scripts/kolla/kolla.sh`](../scripts/kolla/kolla.
 | `ext-net` | `cmd_ext_net` | IP `172.24.4.1/24` na `br-ex` + NAT/FORWARD pela placa da rota padrão (`ip route get 1.1.1.1`, cabo ou Wi-Fi): floating IPs alcançáveis do host e VMs com internet. Rodar de novo depois de trocar de rede tira as regras da placa antiga. Sem rota padrão: `Erro: sem rota padrao`, sai 1. `--down` desfaz |
 | `dns-host` | `cmd_dns_host` | Split DNS do host: só `~larcerto.com.br` na `br-ex` vai para a VM `dns` (`--down` desfaz) |
 | `install-app` | `install_app` (`scripts/lab/install.sh`) | Confere os pré-requisitos (instala o Terraform se faltar) e sobe nuvem + app em 8 etapas (`--from <etapa>` continua de uma etapa); para na que falhar e mostra como continuar |
-| `start-app` | `start_app` (`scripts/lab/install.sh`) | Religa uma instalação existente: `start`, VMs `SHUTOFF`, `dns-host` e `checks`; sem `bootstrap`, Terraform ou Ansible |
+| `start-app` | `start_app` (`scripts/lab/install.sh`) | Religa uma instalação existente: `start`, VMs `SHUTOFF`, `dns-host` e `checks`; sem `projeto`, Terraform ou Ansible |
 | `recreate-app` | `recreate_app` (`scripts/lab/install.sh`) | `./larcerto.sh recreate-app [--yes]`: pede para digitar `larcerto` (o `--yes` pula), depois `prereqs` → `start` → `destroy` (`terraform destroy -auto-approve` como `devops1`) → `terraform` → `nuvem` → `app` → `dns-host` → `checks`; termina com `Recriado em <M>min<S>s` (do `destroy` ao `checks`). Falhou: mostra a etapa e `install-app --from <etapa>` (ou `recreate-app`, se foi o `destroy`). Usa root no `start` (libvirt, `dummy0`, `ext-net`) e no `dns-host` (`resolvectl`), pelo `run_as_root`: sem sudo NOPASSWD e sem grupo `docker`, o `sudo` pede a senha |
 | `cert` | `cert_main` (`scripts/lab/cert.sh`) | Certificado da LarCerto. `status` (padrão): CN, SAN, validade, `openssl verify` e se o `web` serve o mesmo (exit 0; 1 se falta arquivo; 2 se a cadeia não confere, expirou ou o `web` serve outro). `renew`: `site.yml --limit ca,web -e cert_renew=true` (mesma CA). `renew --new-ca [--yes]`: pede `nova-ca`, copia `files/pki/` para `backup-<data>/` e roda com `ca_new=true`. `trust`: `certutil -A` em cada banco NSS do usuário (sem `sudo`; sai 1 se um banco falha). `cloud` (`./larcerto.sh cert cloud`): se `files/pki/cloud.crt` falta ou não confere com a CA, `site.yml --limit ca -e cert_cloud=true` (SAN `cloud` e `horizon`); depois grava `/etc/kolla/haproxy/haproxy.pem` (cert + CA + chave, root 600, pelo `run_as_root`), e, se o frontend 443 já existe, roda `docker restart haproxy`; senão pede o `deploy` que cria o frontend 443 de `https://cloud.larcerto.com.br`; o `status` ganha o bloco `Horizon (cloud)` |
 | `vms` | `cmd_vms` (`scripts/lab/vms.sh`) | VMs do projeto `larcerto` pela API, como `devops1`: nome, status, IP privado, floating IP (o IP em `172.24.4.0/24`) e uma linha de `ssh` por VM `ACTIVE` com floating IP. Só `server list`. Sai 1 se falta `cloud/secrets/clouds.yaml`, o cliente `openstack` do venv ou a API não responde |
-| `bootstrap` | `cmd_kolla` | → `kolla_run bootstrap` |
+| `bootstrap-servers` | `cmd_kolla bootstrap` | → `kolla_run bootstrap` (`kolla-ansible bootstrap-servers`), sem condição |
+| `bootstrap` | `cmd_kolla bootstrap` | nome antigo do `bootstrap-servers`: imprime `AVISO: bootstrap agora e bootstrap-servers` e roda o mesmo |
+| `limpa-kolla` | `cmd_limpa_kolla` (`scripts/lab/limpa.sh`) | Kolla quebrado: (1) containers com o label `kolla_version` cuja imagem não existe (`docker image inspect` falha): para o `docker-<id>.scope` se ativo e faz `docker rm -f` (`apagado: <nome> (imagem ausente)`); (2) `docker-<id>.scope` ativo com `<id>` fora do `docker ps -aq --no-trunc` e `kolla_start` no `systemd-cgls`: `systemctl stop` como root (`encerrado: <scope> (processo orfao do Kolla)`). Nunca apaga volumes nem toca em container com imagem ou scope de outro programa. Nada: `limpa-kolla: nada a limpar` |
 | `prechecks` | `cmd_kolla` | → `kolla_check_hostname` + `kolla_run prechecks` |
 | `deploy` | `cmd_kolla` | → `kolla_check_hostname` + `kolla_run deploy` + `fix-wired` + `ext-net` |
 | `post-deploy` | `cmd_kolla` | → `kolla_run post-deploy` + `fix-wired` + `ext-net` |
-| `all` | `run_all` (`scripts/lab/install.sh`) | `./larcerto.sh all [--from <etapa>]`: sobe o projeto inteiro em 15 etapas, sem apagar nada: `prep` → `prechecks` → `deploy` → `post-deploy` → `prereqs` → `start` → `bootstrap` → `terraform` → `nuvem` → `app` → `dns-host` → `checks` → `cert-cloud` → `deploy-https` → `https-cloud`. Falhou: mostra a etapa e `all --from <etapa>`. Numa máquina nova, rode antes `./larcerto.sh venv` e `./larcerto.sh bootstrap`. Repetir com a nuvem no ar corta a rede das VMs até o `deploy` recriar o OVS |
+| `all` | `run_all` (`scripts/lab/install.sh`) | `./larcerto.sh all [--from <etapa>]`: sobe o projeto inteiro em 18 etapas (`venv prep bootstrap-servers limpa-kolla prechecks deploy post-deploy prereqs start projeto terraform nuvem app dns-host checks cert-cloud deploy-https https-cloud`), sem apagar dados: `venv` → `prep` → `bootstrap-servers` → `limpa-kolla` → `prechecks` → `deploy` → `post-deploy` → `prereqs` → `start` → `projeto` → `terraform` → `nuvem` → `app` → `dns-host` → `checks` → `cert-cloud` → `deploy-https` → `https-cloud`. `venv` chama o `cmd_venv` (pronto: `(ja estava)`). `bootstrap-servers` (`step_bootstrap_servers`) só roda o `kolla-ansible bootstrap-servers` se `kolla_host_preparado` falha: `DOCKER_DAEMON_JSON` (padrão `/etc/docker/daemon.json`) sem `"bridge": "none"` ou `kolla_check_hostname` falhando; senão `pulado: host ja preparado para o Kolla`. `limpa-kolla` chama o `cmd_limpa_kolla`. `projeto` roda o `cloud/projeto.sh` (antes `cloud/bootstrap.sh`; `--from bootstrap` ainda é aceito, com aviso, como `--from projeto`). Falhou: mostra a etapa e `all --from <etapa>`. Repetir com a nuvem no ar corta a rede das VMs até o `deploy` recriar o OVS |
 | `clear-all` | `clear_all` (`scripts/lab/install.sh`) | `./larcerto.sh clear-all [--yes]`: **apaga** o projeto inteiro e não sobe nada de volta (não é um reinício; para subir de novo, `./larcerto.sh all`). Sem `--yes`, mostra o que sai e o que fica e pede para digitar yes (qualquer outra resposta cancela). 9 etapas: `start` (só com containers do Kolla e `terraform/terraform.tfstate`: a API precisa responder) → `destroy-app` (`terraform destroy -auto-approve` como `devops1`) → `dns-host` (`resolvectl revert br-ex`) → `ext-net` (`ext-net --down`, se a `br-ex` existe) → `kolla` (`kolla-ansible destroy --yes-i-really-really-mean-it`, sem `--include-images`: containers, volumes e `/etc/kolla/<serviço>`) → `app-local` (containers do projeto Compose `larcerto`, volumes `larcerto_db_data` e `larcerto_uploads`, imagens `larcerto-web` e `larcerto-tests`) → `files` (`terraform/terraform.tfstate` e `terraform/terraform.tfstate.backup`, `ansible/inventory/hosts.ini`, `cloud/secrets/clouds.yaml`, `cloud/secrets/devops1.password`, `kolla-config/clouds.yaml`, `kolla-config/*-openrc*.sh` e tudo em `ansible/files/pki/` menos o `.gitkeep`: a CA morre) → `trust` (`certutil -D` da `CA LarCerto` em cada banco NSS) → `cabo` (`fix-wired`). Ficam: `kolla-config/passwords.yml`, `kolla-config/globals.yml`, `app/.env`, `ansible/group_vars/all/secrets.yml`, a chave SSH, o venv, o Terraform e as imagens do Kolla. `start`, `destroy-app`, `dns-host`, `ext-net` e `trust` pulam (`pulado:`) o que já não existe, e as outras não falham quando o que apagam já sumiu; então, se uma etapa falhar, `./larcerto.sh clear-all --yes` continua. O `cleanup-host` do Kolla apaga **todos** os network namespaces e as interfaces `tap*`, `brq*` e `vxlan*` do host |
 | `stop-kolla` | `cmd_kolla` | → `kolla_run stop` |
 | `help` | `usage` | Ajuda |
@@ -128,7 +131,7 @@ Chama `kolla_run <ação>` de [`scripts/kolla/kolla.sh`](../scripts/kolla/kolla.
 
 1. Chama `cmd_dummy0`
 2. Chama `cmd_fix_ovs`
-3. Indica o fluxo: bootstrap → prechecks → deploy → post-deploy
+3. Indica o fluxo: bootstrap-servers → prechecks → deploy → post-deploy (ou tudo: `all`)
 
 Usar antes do 1.º deploy ou após conflito com OVS do host.
 
@@ -228,7 +231,7 @@ Sobe um lab **já deployado**, sem `kolla-ansible deploy`:
 
 ## Kolla (`scripts/kolla/kolla.sh`)
 
-Os comandos `bootstrap`, `prechecks`, `deploy`, `post-deploy` e `stop-kolla` rodam `kolla-ansible` com inventário, `kolla-config` e facts do Zorin. Variáveis de ambiente (padrões entre parênteses):
+Os comandos `bootstrap-servers` (ou `bootstrap`), `prechecks`, `deploy`, `post-deploy` e `stop-kolla` rodam `kolla-ansible` com inventário, `kolla-config` e facts do Zorin. Variáveis de ambiente (padrões entre parênteses):
 
 | Variável | Padrão | Uso |
 |----------|--------|-----|
@@ -244,7 +247,7 @@ Os comandos `bootstrap`, `prechecks`, `deploy`, `post-deploy` e `stop-kolla` rod
 | `AUTO_STOP_HOST_LIBVIRT` | `true` | Para o libvirt do host (`stop_host_libvirt`) antes de cada etapa do Kolla e no `start` (conflita com o `nova_libvirt`) |
 | `OS_RELEASE` | `/etc/os-release` | Arquivo lido para detectar Zorin |
 
-Ordem das etapas: `bootstrap` = `bootstrap-servers`; os demais rodam a própria ação. Os arquivos temporários de facts são removidos ao sair do `larcerto.sh`, mesmo se o kolla-ansible falhar.
+Ordem das etapas: `bootstrap-servers` (e o apelido `bootstrap`) = `bootstrap-servers` do Kolla; os demais rodam a própria ação. Os arquivos temporários de facts são removidos ao sair do `larcerto.sh`, mesmo se o kolla-ansible falhar.
 
 ## Testes
 
@@ -255,7 +258,7 @@ Ordem das etapas: `bootstrap` = `bootstrap-servers`; os demais rodam a própria 
 ```bash
 chmod +x larcerto.sh
 ./larcerto.sh prep
-./larcerto.sh bootstrap && ./larcerto.sh prechecks && ./larcerto.sh deploy
+./larcerto.sh bootstrap-servers && ./larcerto.sh prechecks && ./larcerto.sh deploy
 ./larcerto.sh post-deploy
 ./larcerto.sh test-ovs
 ./larcerto.sh fix-wired

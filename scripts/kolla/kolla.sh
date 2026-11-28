@@ -1,4 +1,4 @@
-# Comandos Kolla (venv, bootstrap, prechecks, deploy, post-deploy, stop-kolla) via kolla-ansible.
+# Comandos Kolla (venv, bootstrap-servers, prechecks, deploy, post-deploy, stop-kolla) via kolla-ansible.
 # Carregado pelo larcerto.sh; so define funcoes e variaveis. Sem o antigo wrapper na raiz.
 # shellcheck shell=bash
 
@@ -46,7 +46,7 @@ kolla_check_prereqs() {
 VENV_PYTHON="${VENV_PYTHON:-python3}"
 KOLLA_ANSIBLE_SRC="${KOLLA_ANSIBLE_SRC:-git+https://opendev.org/openstack/kolla-ansible@master}"
 OPENSTACK_CONSTRAINTS="${OPENSTACK_CONSTRAINTS:-https://releases.openstack.org/constraints/upper/master}"
-VENV_APT_PKGS="python3-venv python3-dev git gcc libffi-dev libssl-dev libdbus-glib-1-dev"
+VENV_APT_PKGS="python3-venv python3-dev git gcc libffi-dev libssl-dev libdbus-glib-1-dev libnss3-tools"
 
 # Pacotes do sistema que o venv precisa. So confere: o apt (sudo) fica com o aluno.
 venv_check_system() {
@@ -198,7 +198,7 @@ kolla_run() {
     bootstrap) steps=(bootstrap-servers) ;;
     prechecks|deploy|post-deploy|stop|destroy) steps=("${action}") ;;
     *)
-      echo "Uso: ./larcerto.sh {bootstrap|prechecks|deploy|post-deploy|stop-kolla}" >&2
+      echo "Uso: ./larcerto.sh {bootstrap-servers|prechecks|deploy|post-deploy|stop-kolla}" >&2
       exit 1
       ;;
   esac
@@ -229,8 +229,16 @@ kolla_check_hostname() {
   got="$({ getent ahostsv4 "${host}" || true; } | awk '{ print $1 }' | sort -u | paste -sd ' ' -)"
   [[ "${got}" == "${ip}" ]] && return 0
   echo "Erro: o hostname '${host}' resolve para '${got:-nada}', mas o Kolla exige so o IP da ${ifc} (${ip})." >&2
-  echo "Rode ./larcerto.sh bootstrap: ele grava ${ip} no /etc/hosts e tira a linha 127.0.1.1 do hostname." >&2
+  echo "Rode ./larcerto.sh bootstrap-servers (o ./larcerto.sh all faz sozinho): ele grava ${ip} no /etc/hosts e tira a linha 127.0.1.1 do hostname." >&2
   return 1
+}
+
+# O papel docker do bootstrap-servers grava "bridge": "none" no daemon.json (roles/docker do
+# openstack.kolla). Com isso e o hostname certo, o host ja esta preparado e o all pula o bootstrap-servers.
+DOCKER_DAEMON_JSON="${DOCKER_DAEMON_JSON:-/etc/docker/daemon.json}"
+kolla_host_preparado() {
+  grep -qE '"bridge"[[:space:]]*:[[:space:]]*"none"' "${DOCKER_DAEMON_JSON}" 2>/dev/null || return 1
+  kolla_check_hostname 2>/dev/null
 }
 
 cmd_kolla() {

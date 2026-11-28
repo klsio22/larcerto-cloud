@@ -26,8 +26,8 @@ cmd_prep() {
   cmd_dummy0
   cmd_fix_ovs
   echo
-  echo "Prep OK. Fluxo: bootstrap → prechecks → deploy → post-deploy"
-  echo "  ./larcerto.sh bootstrap"
+  echo "Prep OK. Fluxo: bootstrap-servers → prechecks → deploy → post-deploy (ou tudo: ./larcerto.sh all)"
+  echo "  ./larcerto.sh bootstrap-servers"
   echo "  ./larcerto.sh prechecks"
   echo "  ./larcerto.sh deploy"
   echo "  ./larcerto.sh post-deploy"

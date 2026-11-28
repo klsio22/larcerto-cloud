@@ -40,7 +40,7 @@ larcerto-cloud/
   all-in-one                 # inventário Ansible (usado pelo scripts/kolla/kolla.sh)
   scripts/                   # módulos do lab: common.sh, lab/ (rede, ovs, ciclo, install, cert, vms), kolla/ (kolla.sh, zorin_facts.py)
   tests/                     # test-scripts.sh (sem tocar no host), app-checks.sh (Compose local) e cloud-checks.sh (nuvem montada)
-  cloud/bootstrap.sh         # admin: rede public, flavor, imagem, projeto larcerto, devops1
+  cloud/projeto.sh           # admin: rede public, flavor, imagem, projeto larcerto, devops1
   terraform/                 # infra do projeto larcerto (4 VMs, redes, SGs, floating IPs)
   ansible/                   # configuração das VMs: dns, ca, db, web
   app/                       # CRUD LarCerto em MVC: backend/, frontend/, public/, sql/ + compose.yml (ambiente local)
@@ -66,7 +66,7 @@ larcerto-cloud/
 |----------|----------------|
 | [`README.md`](README.md) | Guia do lab: como subir a nuvem, rede AIO, troubleshooting |
 | [`docs/`](docs/README.md) | Documentação dos scripts: funções de `larcerto.sh` e dos módulos de `scripts/`, openrc/`clouds.yaml` |
-| [`larcerto.sh`](larcerto.sh) | Entrypoint único (lista completa: `./larcerto.sh help`): `venv`, `all`, `prep`, `bootstrap`/`prechecks`/`deploy`/`post-deploy`, `status`, `stop`, `start`, `ext-net`, `dns-host`, `install-app`, `start-app`, `recreate-app`, `clear-all`, `vms`, `cert`, `dummy0`, `fix-ovs`, `fix-wired`, `fix-horizon`, `test-ovs` |
+| [`larcerto.sh`](larcerto.sh) | Entrypoint único (lista completa: `./larcerto.sh help`): `venv`, `all`, `prep`, `bootstrap-servers`/`prechecks`/`deploy`/`post-deploy`, `limpa-kolla`, `status`, `stop`, `start`, `ext-net`, `dns-host`, `install-app`, `start-app`, `recreate-app`, `clear-all`, `vms`, `cert`, `dummy0`, `fix-ovs`, `fix-wired`, `fix-horizon`, `test-ovs` |
 | [`scripts/`](scripts/) | Módulos do lab, carregados pelo `larcerto.sh`. Os comandos Kolla estão em `scripts/kolla/kolla.sh` (inventário + `kolla-config`); tenta root via Docker se não houver sudo NOPASSWD |
 | [`all-in-one`](all-in-one) | Inventário Ansible AIO: todos os papéis (control, network, compute…) em `localhost` |
 | [`docs/enunciado-trabalho-1.md`](docs/enunciado-trabalho-1.md) | Requisitos do Trabalho 1 (REQ01–REQ24 + substitutivo REQ25) |
@@ -83,7 +83,7 @@ larcerto-cloud/
 | `kolla-config/public-openrc-system.sh` | OpenRC público + system scope |
 
 `passwords.yml`, `*-openrc.sh` e `clouds.yaml` contêm **senhas** e ficam fora do git (`.gitignore`). Numa máquina nova, gere o
-`passwords.yml` antes do `bootstrap` (o `./larcerto.sh venv` já gera se faltar); os openrc e o `clouds.yaml`
+`passwords.yml` antes do `bootstrap-servers` (o `./larcerto.sh venv` já gera se faltar); os openrc e o `clouds.yaml`
 saem do `./larcerto.sh post-deploy`. À mão:
 
 ```bash
@@ -99,7 +99,7 @@ para a internet das VMs, pela rota padrão do host, como no NAT do VirtualBox.
 
 | Variável | Valor | Papel |
 |----------|-------|--------|
-| `network_interface` | `dummy1` | Rede só do host `10.99.0.0/24` (host `10.99.0.1`); o VIP fica nela. Criada pelo `prep`/`start` (e pelo `bootstrap`/`deploy`, se faltar) |
+| `network_interface` | `dummy1` | Rede só do host `10.99.0.0/24` (host `10.99.0.1`); o VIP fica nela. Criada pelo `prep`/`start` (e pelo `bootstrap-servers`/`deploy`, se faltar) |
 | `neutron_external_interface` | `dummy0` | Externa do Neutron (falsa; não toma placa nenhuma) |
 | `kolla_internal_vip_address` | `10.99.0.250` | Horizon/APIs, alcançáveis do host e das VMs (não da LAN) |
 
@@ -124,7 +124,7 @@ as 4 VMs da app (`dns`, `ca`, `web`, `db`, flavor `ds1G`: 1 vCPU, 1 GB de RAM e 
 | Disco livre | 60 GB | 80 GB ou mais (SSD) | imagens do Kolla (~11 GB), 4 discos de 10 GB, imagem do Ubuntu, venv e Docker |
 | Rede | 1 placa com internet: cabo **ou** Wi-Fi | cabo (mais estável para baixar as imagens) | o lab não põe IP em placa real: usa `dummy0` e `dummy1`, criadas pelo `./larcerto.sh prep`; a placa só leva a internet das VMs |
 | Faixa `10.99.0.0/24` | sem uso no host (antes do 1º `prep`, `ip route \| grep '10\.99\.0\.'` vazio; depois só a `dummy1`) | — | é a rede só do host com o VIP; colide se a rede da faculdade ou uma VPN usar a mesma faixa |
-| Acesso | `sudo` e Docker | usuário no grupo `docker` | com o grupo `docker`, `bootstrap`/`deploy` não pedem senha |
+| Acesso | `sudo` e Docker | usuário no grupo `docker` | com o grupo `docker`, `bootstrap-servers`/`deploy` não pedem senha |
 
 RAM, CPU e disco são estimativas a partir do que o lab cria (quickstart do Kolla + flavor das VMs), não
 medições. Para conferir na sua máquina com tudo no ar (depois do `./larcerto.sh all`): `free -h` e `df -h /`.
@@ -180,14 +180,14 @@ Na raiz do repo (`larcerto-cloud`).
 chmod +x larcerto.sh
 ```
 
-`chmod` só evita “Permission denied” ao executar o ficheiro. Pedidos de **senha** vinham do **sudo**. O `larcerto.sh` tenta root via **Docker** (grupo `docker`) quando não há sudo NOPASSWD — bootstrap/deploy/post-deploy não devem pedir senha se o Docker funcionar.
+`chmod` só evita “Permission denied” ao executar o ficheiro. Pedidos de **senha** vinham do **sudo**. O `larcerto.sh` tenta root via **Docker** (grupo `docker`) quando não há sudo NOPASSWD — bootstrap-servers/deploy/post-deploy não devem pedir senha se o Docker funcionar.
 
 ### 1) Venv
 
 Uma vez por máquina: os pacotes do sistema (pedem `sudo`, por isso ficam com você) e o venv do Kolla.
 
 ```bash
-sudo apt install python3-venv python3-dev git gcc libffi-dev libssl-dev libdbus-glib-1-dev
+sudo apt install python3-venv python3-dev git gcc libffi-dev libssl-dev libdbus-glib-1-dev libnss3-tools
 ./larcerto.sh venv
 ```
 
@@ -212,31 +212,55 @@ O `larcerto.sh` não precisa do venv ativo. Para usar `openstack` ou `kolla-ansi
 source ~/venvs/kolla/bin/activate
 ```
 
-### 2) Prep + deploy
+### 2) Subir tudo
 
 ```bash
-ip route | grep '10\.99\.0\.'   # antes do 1º prep: vazio = faixa do VIP livre (depois aparece a dummy1)
-./larcerto.sh prep           # dummy0 + OVS do host fora do caminho
-./larcerto.sh bootstrap
-./larcerto.sh prechecks
-./larcerto.sh deploy         # demora; no fim aplica fix-wired e ext-net
-./larcerto.sh post-deploy    # tambem aplica fix-wired e ext-net
-```
-
-Atalho para subir o projeto inteiro de uma vez (OpenStack, nuvem, app e HTTPS do Horizon), sem apagar nada. Se uma etapa falhar, ele mostra como continuar com `./larcerto.sh all --from <etapa>`:
-
-```bash
+ip route | grep '10\.99\.0\.'   # antes do 1º all: vazio = faixa do VIP livre (depois aparece a dummy1)
 ./larcerto.sh all
 ```
 
-Numa máquina nova, rode antes `./larcerto.sh venv` e `./larcerto.sh bootstrap`. Repetir o `all` com a nuvem no ar corta a rede das VMs até o `deploy` recriar o OVS.
+O `all` sobe o projeto inteiro (OpenStack, nuvem, app e HTTPS do Horizon) numa máquina nova ou já
+instalada, sem apagar dados. São 18 etapas:
+`venv` → `prep` → `bootstrap-servers` → `limpa-kolla` → `prechecks` → `deploy` → `post-deploy` → `prereqs` → `start` → `projeto` → `terraform` → `nuvem` → `app` → `dns-host` → `checks` → `cert-cloud` → `deploy-https` → `https-cloud`
+(nomes para o `--from`: `venv prep bootstrap-servers limpa-kolla prechecks deploy post-deploy prereqs start projeto terraform nuvem app dns-host checks cert-cloud deploy-https https-cloud`).
 
-**Depois do `all`: confiar no certificado.** Para o HTTPS de `https://larcerto.com.br` e
-`https://cloud.larcerto.com.br` funcionar no navegador (cadeado, sem aviso), recomenda-se rodar:
+- `venv` e `bootstrap-servers` só fazem algo quando falta. O `bootstrap-servers` (`kolla-ansible
+  bootstrap-servers`) reescreve o `daemon.json` do Docker e o `/etc/hosts` e **reinicia o Docker**; por
+  isso ele só roda se o `/etc/docker/daemon.json` não tem `"bridge": "none"` ou se o hostname não
+  resolve só para o IP da `dummy1`. Senão imprime `pulado: host ja preparado para o Kolla`.
+- `limpa-kolla` tira do caminho um Kolla quebrado (como depois de as imagens sumirem do Docker):
+  apaga containers do Kolla cuja imagem não existe e encerra processos órfãos do Kolla
+  (`docker-<id>.scope` que o Docker já não conhece), que seguram as portas `3306` e `5672`. Volumes
+  ficam; o `deploy` recria os containers e baixa as imagens que faltam. Sem nada quebrado:
+  `limpa-kolla: nada a limpar`.
+- Se uma etapa falhar (pacote do sistema faltando, rede), ele mostra o motivo e
+  `./larcerto.sh all --from <etapa>`.
+- Repetir o `all` com a nuvem no ar corta a rede das VMs até o `deploy` recriar o OVS. Para só religar
+  uma instalação: `./larcerto.sh start-app`.
+
+Só o OpenStack, em etapas (o `all` faz isto e segue com a app):
+
+```bash
+./larcerto.sh prep               # dummy0 + OVS do host fora do caminho
+./larcerto.sh bootstrap-servers  # so numa maquina nova (o nome antigo bootstrap ainda funciona)
+./larcerto.sh prechecks
+./larcerto.sh deploy             # demora; no fim aplica fix-wired e ext-net
+./larcerto.sh post-deploy        # tambem aplica fix-wired e ext-net
+```
+
+Nesse caminho, a app (VMs, DNS, CA e certificados) vem depois, com `./larcerto.sh install-app`
+([`docs/nuvem-larcerto.md`](docs/nuvem-larcerto.md)).
+
+**Por último, com a app no ar: confiar no certificado.** Só depois que o `all` (ou o
+`install-app`) termina, porque a CA LarCerto (`ansible/files/pki/ca.crt`) nasce na etapa `nuvem`.
+Antes disso, o `cert trust` para com `Falta: .../ca.crt`. Para o HTTPS de `https://larcerto.com.br`
+e `https://cloud.larcerto.com.br` funcionar no navegador (cadeado, sem aviso), rode:
 
 ```bash
 ./larcerto.sh cert trust   # importa a CA LarCerto no Firefox, Brave e Chromium, sem sudo
 ```
+
+Ele precisa do `certutil` (`libnss3-tools`, instalado no passo 1).
 
 e depois **fechar e abrir o navegador de novo** (ele só lê CAs novas ao reiniciar). O `all` cria a
 CA LarCerto, mas não a instala no navegador. Por isso o `cert trust` é necessário na primeira vez e
@@ -301,9 +325,9 @@ devolver o PC ao estado de antes.
 | IP `172.24.4.1/24` na `br-ex`, regras `lab-ext-net` no iptables, `net.ipv4.ip_forward=1` | `ext-net` (no fim do `deploy` e do `start`) | IP e regras somem; o `start` refaz | `./larcerto.sh ext-net --down` (o `ip_forward` fica: o Docker usa) |
 | DNS do host: `*.larcerto.com.br` vai para a VM `dns` (`resolvectl` na `br-ex`) | `dns-host` | some | `./larcerto.sh dns-host --down` |
 | CA LarCerto nos navegadores (Firefox, Brave, Chromium) | `cert trust` | fica | `./larcerto.sh clear-all`, ou remova a "CA LarCerto" nas configurações do navegador |
-| Docker (repositório oficial), bloco `# BEGIN ANSIBLE GENERATED HOSTS` no `/etc/hosts`, firewall do sistema desativado, perfil AppArmor do `libvirtd` desativado, `/etc/systemd/system/kolla.target` | `bootstrap` (`kolla-ansible bootstrap-servers`) | fica | ver abaixo |
+| Docker (repositório oficial), bloco `# BEGIN ANSIBLE GENERATED HOSTS` no `/etc/hosts`, firewall do sistema desativado, perfil AppArmor do `libvirtd` desativado, `/etc/systemd/system/kolla.target` | `bootstrap-servers` (`kolla-ansible bootstrap-servers`) | fica | ver abaixo |
 | Perfil AppArmor do `dnsmasq` desativado (só se você aplicou a correção) | à mão | fica | rollback em [docs/kolla-ansible-quickstart.md](docs/kolla-ansible-quickstart.md#vms-sem-ip-apparmor-bloqueando-o-dnsmasq-do-neutron) |
-| Imagens do Kolla (~11 GB), venv `~/venvs/kolla`, Terraform em `~/.local/bin`, imagem do Ubuntu em `~/.cache/larcerto` | `deploy`, passo 1, `install-app`, `bootstrap` da nuvem | ficam | ver abaixo |
+| Imagens do Kolla (~11 GB), venv `~/venvs/kolla`, Terraform em `~/.local/bin`, imagem do Ubuntu em `~/.cache/larcerto` | `deploy`, passo 1, `install-app`, etapa `projeto` | ficam | ver abaixo |
 
 Devolver o PC ao normal, nesta ordem (só o que você quiser; nada disso é preciso para usar o lab):
 
@@ -320,7 +344,7 @@ sudo rm -rf /etc/kolla
 docker image rm $(docker images --filter label=kolla_version -q)
 rm -rf ~/venvs/kolla ~/.cache/larcerto ~/.local/bin/terraform
 
-# Do bootstrap: confira antes de mexer, porque podem servir a outras coisas no seu PC
+# Do bootstrap-servers: confira antes de mexer, porque podem servir a outras coisas no seu PC
 sudo nano /etc/hosts                          # apague o bloco BEGIN/END ANSIBLE GENERATED HOSTS
 sudo rm /etc/apparmor.d/disable/usr.sbin.libvirtd && sudo apparmor_parser -r /etc/apparmor.d/usr.sbin.libvirtd
 sudo ufw enable                               # se você usava o firewall do Ubuntu
@@ -334,7 +358,8 @@ sudo ufw enable                               # se você usava o firewall do Ubu
 | `openvswitch_db` / `pidfile check failed` | `./larcerto.sh fix-ovs` → `./larcerto.sh deploy` |
 | Confirmar OVS sem redeploy longo | `./larcerto.sh test-ovs` |
 | Cabo sem IP / “getting IP configuration” | Só acontece com `network_interface` numa placa física (fora do padrão); já corre no fim de `deploy`/`all`/`post-deploy`; se voltar: `./larcerto.sh fix-wired` |
-| `Erro: o hostname ... resolve para '127.0.1.1'` (ou o precheck do rabbitmq `Hostname has to resolve uniquely to the IP address of api_interface`) | O `bootstrap` ainda não rodou nesta máquina: `./larcerto.sh bootstrap` (troca a linha `127.0.1.1` do hostname pelo IP da `dummy1` no `/etc/hosts`) → `./larcerto.sh all --from prechecks` |
+| `snapshot ... does not exist`, `container ... not found` ou o prechecks `Timeout when waiting for 10.99.0.1:3306 to stop` | Kolla quebrado (containers sem imagem ou processos órfãos segurando portas): `./larcerto.sh all --from limpa-kolla` (ou `./larcerto.sh limpa-kolla` e depois `all --from prechecks`). Volumes ficam |
+| `Erro: o hostname ... resolve para '127.0.1.1'` (ou o precheck do rabbitmq `Hostname has to resolve uniquely to the IP address of api_interface`) | O `bootstrap-servers` ainda não rodou nesta máquina: `./larcerto.sh all` roda sozinho (ou `./larcerto.sh bootstrap-servers`; troca a linha `127.0.1.1` do hostname pelo IP da `dummy1` no `/etc/hosts`) → `./larcerto.sh all --from prechecks` |
 | Deploy para esperando o VIP; `docker logs keepalived` mostra `interface dummy1 does not support multicast` | `./larcerto.sh dummy0` (liga o multicast da `dummy1` e reinicia o keepalived) → `./larcerto.sh all --from deploy` |
 | VMs sem internet depois de trocar de rede (cabo ↔ Wi-Fi) | `./larcerto.sh ext-net` (o NAT segue a nova rota padrão) |
 | Deploy falha em horizon `409 Conflict` (nome já em uso) | `./larcerto.sh fix-horizon` → `./larcerto.sh deploy` |

@@ -29,7 +29,7 @@ flowchart LR
 ```
 
 1. O aluno usa **`larcerto.sh`** (`all` sobe tudo; `status`, `vms`, `cert`, fixes).
-2. Comandos Kolla (`bootstrap`, `prechecks`, `deploy`, `post-deploy`, `stop-kolla`) são executados por **`scripts/kolla/kolla.sh`**, sempre pelo `larcerto.sh`.
+2. Comandos Kolla (`bootstrap-servers`, `prechecks`, `deploy`, `post-deploy`, `stop-kolla`) são executados por **`scripts/kolla/kolla.sh`**, sempre pelo `larcerto.sh`.
 3. O Kolla lê **`kolla-config/`** (`globals.yml`, `passwords.yml`).
 4. Após **`post-deploy`**, o Ansible gera `*-openrc.sh` e `clouds.yaml` para a CLI OpenStack.
 

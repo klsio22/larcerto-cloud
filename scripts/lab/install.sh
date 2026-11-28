@@ -3,10 +3,10 @@
 # exit dela nao derrubar o larcerto.sh e o codigo volta para quem chamou.
 # shellcheck shell=bash
 
-INSTALL_STEPS=(prereqs start bootstrap terraform nuvem app dns-host checks)
+INSTALL_STEPS=(prereqs start projeto terraform nuvem app dns-host checks)
 START_APP_STEPS=(prereqs start vms dns-host checks)
 RECREATE_STEPS=(prereqs start destroy terraform nuvem app dns-host checks)
-ALL_STEPS=(prep prechecks deploy post-deploy prereqs start bootstrap terraform nuvem app dns-host checks cert-cloud deploy-https https-cloud)
+ALL_STEPS=(venv prep bootstrap-servers limpa-kolla prechecks deploy post-deploy prereqs start projeto terraform nuvem app dns-host checks cert-cloud deploy-https https-cloud)
 CLEAR_STEPS=(start destroy-app dns-host ext-net kolla app-local files trust cabo)
 
 CLOUDS_YAML="${SCRIPT_DIR}/cloud/secrets/clouds.yaml"
@@ -146,8 +146,36 @@ step_start() {
   cmd_start
 }
 
-step_bootstrap() {
-  bash "${SCRIPT_DIR}/cloud/bootstrap.sh"
+step_projeto() {
+  bash "${SCRIPT_DIR}/cloud/projeto.sh"
+}
+
+step_venv() {
+  cmd_venv
+}
+
+# So quando o host ainda nao foi preparado: o bootstrap-servers reinicia o Docker, e reiniciar com a
+# nuvem no ar foi o provavel gatilho do Kolla quebrado de 27/11/2026.
+step_bootstrap_servers() {
+  if kolla_host_preparado; then
+    echo "pulado: host ja preparado para o Kolla (Docker configurado e hostname no IP da $(network_iface))"
+    return 0
+  fi
+  cmd_kolla bootstrap
+}
+
+step_limpa_kolla() {
+  cmd_limpa_kolla
+}
+
+# --from com o nome antigo da etapa projeto (antes, bootstrap).
+from_alias() {
+  if [[ "$1" == bootstrap ]]; then
+    echo "AVISO: a etapa bootstrap agora se chama projeto; seguindo de projeto" >&2
+    echo projeto
+  else
+    printf '%s\n' "$1"
+  fi
 }
 
 step_destroy() {
@@ -248,8 +276,14 @@ step_hint() {
   case "$1" in
     prep) echo "D veja o erro acima"
       echo "V ./larcerto.sh status|mostra a dummy0 e o OVS" ;;
+    venv) echo "D veja o erro do venv acima; se faltam pacotes do sistema, rode a linha sudo apt install que ele mostrou" ;;
+    bootstrap-servers) echo "D veja a tarefa do kolla-ansible bootstrap-servers que falhou acima" ;;
+    limpa-kolla) echo "D um container ou processo do Kolla nao saiu (veja o erro acima)"
+      echo "V docker ps -a|containers que sobraram"
+      echo "V systemctl list-units 'docker-*.scope'|processos de containers" ;;
     prechecks) echo "D veja qual checagem do Kolla falhou acima"
-      echo "A ./larcerto.sh bootstrap|so numa maquina nova (prepara o host e o /etc/hosts)" ;;
+      echo "V ./larcerto.sh limpa-kolla|porta ocupada ou container sem imagem: limpa o Kolla quebrado"
+      echo "V ./larcerto.sh bootstrap-servers|forca o preparo do host (o all so roda quando falta; reinicia o Docker)" ;;
     deploy) echo "D veja a tarefa do Kolla que falhou acima"
       echo "V ./larcerto.sh status|estado dos containers" ;;
     post-deploy) echo "D veja o erro do kolla-ansible post-deploy acima; ele gera o clouds.yaml do admin" ;;
@@ -261,8 +295,9 @@ step_hint() {
     https-cloud) echo "D o Horizon nao respondeu em https://cloud.larcerto.com.br"
       echo "V ./larcerto.sh cert|compara o certificado servido" ;;
     start) echo "D veja a saida do start acima; se a API nao respondeu no VIP, espere uns segundos e continue"
-      echo "V ./larcerto.sh status|estado do Kolla" ;;
-    bootstrap) echo "D veja o erro do bootstrap acima; ele pula o que ja existe, entao repetir e seguro"
+      echo "V ./larcerto.sh status|estado do Kolla"
+      echo "A ./larcerto.sh limpa-kolla|so se o erro for snapshot/container not found (Kolla quebrado; depois, ./larcerto.sh all --from prechecks)" ;;
+    projeto) echo "D veja o erro do cloud/projeto.sh acima; ele pula o que ja existe, entao repetir e seguro"
       echo "V ./larcerto.sh status|estado do Kolla" ;;
     destroy) echo "D veja o erro do terraform destroy acima; repetir e seguro: ele so apaga o que ainda existe" ;;
     terraform) echo "D veja o erro do terraform acima; repetir o apply e seguro: ele so cria o que falta"
@@ -369,7 +404,7 @@ resumo_sucesso() {
 install_app() {
   local from="prereqs"
   if [[ "${1:-}" == --from ]]; then
-    from="${2:-}"
+    from="$(from_alias "${2:-}")"
     if [[ -z "${from}" ]] || ! [[ " ${INSTALL_STEPS[*]} " == *" ${from} "* ]]; then
       echo "Etapa desconhecida: '${from}'. Etapas validas: ${INSTALL_STEPS[*]}" >&2
       return 1
@@ -384,9 +419,9 @@ install_app() {
 }
 
 run_all() {
-  local from="prep"
+  local from="venv"
   if [[ "${1:-}" == --from && $# -le 2 ]]; then
-    from="${2:-}"
+    from="$(from_alias "${2:-}")"
     if [[ -z "${from}" ]] || ! [[ " ${ALL_STEPS[*]} " == *" ${from} "* ]]; then
       echo "Etapa desconhecida: '${from}'. Etapas validas: ${ALL_STEPS[*]}" >&2
       return 1

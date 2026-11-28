@@ -112,12 +112,12 @@ Para usar exatamente essa estrutura:
 ./larcerto.sh all
 ```
 
-Esse comando sobe o projeto inteiro (OpenStack, nuvem, app e HTTPS do Horizon) e continua de uma etapa com `./larcerto.sh all --from <etapa>`. Numa máquina nova, rode antes `./larcerto.sh venv` e `./larcerto.sh bootstrap`.
+Esse comando sobe o projeto inteiro (OpenStack, nuvem, app e HTTPS do Horizon) e continua de uma etapa com `./larcerto.sh all --from <etapa>`. Numa máquina nova ele também cria o venv e roda o `bootstrap-servers`; numa máquina já preparada, pula os dois (o `bootstrap-servers` reinicia o Docker). Antes, uma vez: a linha `sudo apt install` do venv.
 
 Só o OpenStack, em etapas:
 
 ```bash
-./larcerto.sh bootstrap
+./larcerto.sh bootstrap-servers
 ./larcerto.sh prechecks
 ./larcerto.sh deploy
 ```

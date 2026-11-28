@@ -55,7 +55,7 @@ Passos manuais (o que o `install-app` roda, na mesma ordem):
 
 ```bash
 ./larcerto.sh start                 # Kolla + ext-net (br-ex 172.24.4.1 + NAT) + fix-wired
-./cloud/bootstrap.sh           # admin: public, ds1G, ubuntu-22.04, projeto larcerto, devops1
+./cloud/projeto.sh             # admin: public, ds1G, ubuntu-22.04, projeto larcerto, devops1
 export OS_CLIENT_CONFIG_FILE=$PWD/cloud/secrets/clouds.yaml OS_CLOUD=larcerto-devops1
 cd terraform && terraform init && terraform apply     # 4 VMs + inventory/hosts.ini
 cd ../ansible && ~/venvs/kolla/bin/ansible-playbook site.yml  # dns, ca, db, web
