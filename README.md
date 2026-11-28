@@ -2,6 +2,21 @@
 
 Trabalho 1 de Computação em Nuvem (UTFPR, TSI36C): nuvem privada OpenStack com Kolla-Ansible, Terraform e Ansible hospedando o CRUD LarCerto em PHP.
 
+## Primeira vez numa máquina
+
+Antes, confira os [Requisitos](#requisitos) (memória, disco e usuário no grupo `docker`). Depois, dentro desta pasta:
+
+```bash
+sudo apt install python3-venv python3-dev git gcc libffi-dev libssl-dev libdbus-glib-1-dev libnss3-tools
+./larcerto.sh all          # sobe tudo: venv, OpenStack, VMs, DNS, CA, app e HTTPS (demora; baixa ~11 GB)
+./larcerto.sh cert trust   # no fim: o navegador passa a confiar no HTTPS (feche e abra o navegador)
+```
+
+O `sudo apt install` é o único passo com `sudo` que fica com você: o `larcerto.sh` não instala pacotes do
+sistema. Se o `all` parar, ele mostra o motivo e como continuar (`./larcerto.sh all --from <etapa>`).
+Detalhes de cada etapa: [Como rodar](#como-rodar-manual--aluno). Erros prováveis, com a mensagem e o que fazer:
+[`docs/erros.md`](docs/erros.md).
+
 ## Trabalho 1 — LarCerto
 
 Passo a passo da nuvem do trabalho (rede externa, projeto, VMs, DNS, CA, HTTPS): [`docs/nuvem-larcerto.md`](docs/nuvem-larcerto.md). O CRUD (PHP 8.4 + MariaDB 12.3, MVC, CSS e JavaScript próprios, fotos dos imóveis) roda também sem a nuvem, num Docker Compose local (`bash app/run.sh setup`; o mesmo script serve na VM `web`): [`app/README.md`](app/README.md).
@@ -352,6 +367,8 @@ sudo ufw enable                               # se você usava o firewall do Ubu
 ```
 
 ## Troubleshooting (via larcerto.sh)
+
+Erros vistos ao subir o lab, com a mensagem exata, a causa e a saída: [`docs/erros.md`](docs/erros.md).
 
 | Sintoma | Comando |
 |---------|---------|

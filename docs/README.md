@@ -15,6 +15,7 @@ Referência dos scripts shell do lab OpenStack AIO. O guia operacional (como sub
 | Enunciado Trabalho 1 | REQ01–REQ24 + substitutivo REQ25, com o texto original do Moodle | [`enunciado-trabalho-1.md`](enunciado-trabalho-1.md) |
 | Quickstart Kolla | Referência do Kolla-Ansible em containers | [`kolla-ansible-quickstart.md`](kolla-ansible-quickstart.md) |
 | Portas | VIP, containers Kolla e app do trabalho | [`ports.md`](ports.md) |
+| Erros prováveis | Mensagem, causa e saída de cada erro visto ao subir o lab | [`erros.md`](erros.md) |
 | Tema Horizon Lux | Cores/layout custom (herda default) | [`horizon-theme-lux.md`](horizon-theme-lux.md) |
 
 ## Fluxo
