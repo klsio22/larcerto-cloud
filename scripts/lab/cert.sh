@@ -1,10 +1,10 @@
 # cert: ver (status), renovar (renew, com --new-ca para trocar a CA) e confiar no navegador (trust)
 # do certificado wildcard da LarCerto, e emitir e entregar ao HAProxy do Kolla o do Horizon (cloud).
 # A CA e os certificados saem da VM ca (papel ca, easy-rsa) e ficam em ansible/files/pki/ (fora do git).
-# Carregado pelo lab.sh (SCRIPT_DIR = raiz do repo); so define funcoes e variaveis. Funcoes sem o prefixo cmd_, que fica para os comandos do ciclo do lab.
+# Carregado pelo larcerto.sh (SCRIPT_DIR = raiz do repo); so define funcoes e variaveis. Funcoes sem o prefixo cmd_, que fica para os comandos do ciclo do lab.
 # shellcheck shell=bash
 
-# Mesmos valores do install.sh, para o modulo funcionar sem depender da ordem dos source no lab.sh.
+# Mesmos valores do install.sh, para o modulo funcionar sem depender da ordem dos source no larcerto.sh.
 HOSTS_INI="${HOSTS_INI:-${SCRIPT_DIR}/ansible/inventory/hosts.ini}"
 ANSIBLE_PLAYBOOK_BIN="${ANSIBLE_PLAYBOOK_BIN:-${VENV_PATH:-$HOME/venvs/kolla}/bin/ansible-playbook}"
 CERT_PKI_DIR="${SCRIPT_DIR}/ansible/files/pki"
@@ -22,7 +22,7 @@ KOLLA_NODE_CONFIG="${KOLLA_NODE_CONFIG:-/etc/kolla}"
 
 
 cert_uso() {
-  echo "Uso: ./lab.sh cert [status|renew [--new-ca [--yes]]|trust|cloud]" >&2
+  echo "Uso: ./larcerto.sh cert [status|renew [--new-ca [--yes]]|trust|cloud]" >&2
 }
 
 
@@ -98,7 +98,7 @@ cert_status() {
   local agora rc=0 faltam=0 f saida ip fp_local fp_servido
   for f in "${CERT_CA}" "${CERT_LEAF}"; do
     if [[ ! -f "${f}" ]]; then
-      echo "Falta: ${f} -> ./lab.sh install-app --from nuvem" >&2
+      echo "Falta: ${f}: a CA nasce na etapa infra. Termine o ./larcerto.sh up (ou ./larcerto.sh install-app) e rode de novo." >&2
       faltam=1
     fi
   done
@@ -124,7 +124,7 @@ cert_status() {
     echo "AVISO: certificado expirado" >&2
     rc=2
   elif [[ "${dias_leaf}" -lt "${CERT_WARN_DAYS}" || "${dias_ca}" -lt "${CERT_WARN_DAYS}" ]]; then
-    echo "AVISO: faltam menos de ${CERT_WARN_DAYS} dias: ./lab.sh cert renew" >&2
+    echo "AVISO: faltam menos de ${CERT_WARN_DAYS} dias: ./larcerto.sh cert renew" >&2
   fi
 
   ip="$(cert_web_ip)"
@@ -149,7 +149,7 @@ cert_status() {
 cert_status_cloud() {
   local agora="$1" saida fp_servido ruim=0
   if [[ ! -f "${CERT_CLOUD}" ]]; then
-    echo "Horizon (cloud): nao emitido (./lab.sh cert cloud)"
+    echo "Horizon (cloud): nao emitido (./larcerto.sh cert cloud)"
     return 0
   fi
   cert_mostra "Horizon (cloud)" "${CERT_CLOUD}" "${agora}"
@@ -177,7 +177,7 @@ cert_status_cloud() {
 
 # VIP do Kolla (onde o HAProxy serve o Horizon).
 cert_vip() {
-  read_globals kolla_internal_vip_address 192.168.1.250
+  read_globals kolla_internal_vip_address 10.99.0.250
 }
 
 
@@ -196,7 +196,7 @@ cert_ansible_em() {
 
 cert_exige_hosts() {
   if [[ ! -f "${HOSTS_INI}" ]]; then
-    echo "Falta: ${HOSTS_INI} -> ./lab.sh install-app (o inventario sai do Terraform)" >&2
+    echo "Falta: ${HOSTS_INI} -> ./larcerto.sh install-app (o inventario sai do Terraform)" >&2
     return 1
   fi
 }
@@ -204,7 +204,7 @@ cert_exige_hosts() {
 # Renovar sem a CA guardada faria a VM criar outra CA sem aviso: so o --new-ca pode fazer isso.
 cert_exige_ca() {
   if [[ ! -f "${CERT_PKI_DIR}/ca.key" ]]; then
-    echo "Falta: ${CERT_PKI_DIR}/ca.key -> ./lab.sh install-app --from nuvem" >&2
+    echo "Falta: ${CERT_PKI_DIR}/ca.key: a CA nasce na etapa infra. Termine o ./larcerto.sh up (ou ./larcerto.sh install-app) e rode de novo." >&2
     echo "Sem a CA guardada, a VM ca criaria outra CA sem aviso. Para trocar a CA de propósito: cert renew --new-ca" >&2
     return 1
   fi
@@ -241,8 +241,8 @@ cert_troca_ca() {
     return "${rc}"
   fi
   cert_status || rc=$?
-  echo "Reimporte a CA: ./lab.sh cert trust"
-  echo "Reemita o do Horizon: ./lab.sh cert cloud"
+  echo "Reimporte a CA: ./larcerto.sh cert trust"
+  echo "Reemita o do Horizon: ./larcerto.sh cert cloud"
   return "${rc}"
 }
 
@@ -279,13 +279,14 @@ cert_renew() {
 }
 
 
-# Bancos NSS do usuario: Firefox (nativo, flatpak, snap), ~/.pki/nssdb (Brave/Chromium nativos) e
+# Bancos NSS do usuario: Firefox (nativo em ~/.mozilla ou ~/.config/mozilla, flatpak, snap), ~/.pki/nssdb (Brave/Chromium nativos) e
 # <app>/data/pki/nssdb dos Chromium em flatpak (ex.: com.brave.Browser), que nao leem o ~/.pki do host.
 cert_bancos_nss() {
   local d
   CERT_BANCOS=()
   shopt -s nullglob
-  for d in "${HOME}"/.mozilla/firefox/*/ "${HOME}"/.var/app/org.mozilla.firefox/.mozilla/firefox/*/ \
+  for d in "${HOME}"/.mozilla/firefox/*/ "${HOME}"/.config/mozilla/firefox/*/ \
+    "${HOME}"/.var/app/org.mozilla.firefox/.mozilla/firefox/*/ \
     "${HOME}"/snap/firefox/common/.mozilla/firefox/*/ "${HOME}"/.pki/nssdb/ \
     "${HOME}"/.var/app/*/data/pki/nssdb/; do
     if [[ -f "${d}cert9.db" ]]; then
@@ -293,6 +294,35 @@ cert_bancos_nss() {
     fi
   done
   shopt -u nullglob
+}
+
+
+# Brave/Chrome/Chromium (e Edge, Vivaldi, Opera) nativos leem a CA de ~/.pki/nssdb, mas nao criam esse banco
+# sozinhos. Sem ele o trust pulava o navegador sem aviso (o Firefox cria o banco no perfil e funcionava).
+# Com um desses navegadores instalado e sem o banco, cria um vazio (sem senha, como o Chromium usa).
+# Nunca mexe num banco que ja existe. CERT_CHROMIUM_BINS troca a lista (testes).
+CERT_CHROMIUM_BINS="${CERT_CHROMIUM_BINS:-brave-browser brave google-chrome google-chrome-stable chromium chromium-browser microsoft-edge vivaldi opera}"
+cert_cria_nssdb() {
+  local db="${HOME}/.pki/nssdb" bin achou=""
+  if [[ -f "${db}/cert9.db" ]]; then
+    return 0
+  fi
+  for bin in ${CERT_CHROMIUM_BINS}; do
+    if command -v "${bin}" >/dev/null 2>&1; then
+      achou="${bin}"
+      break
+    fi
+  done
+  if [[ -z "${achou}" ]]; then
+    return 0
+  fi
+  if (umask 077 && mkdir -p "${db}") && certutil -N -d "sql:${db}" --empty-password >/dev/null 2>&1 \
+    && [[ -f "${db}/cert9.db" ]]; then
+    echo "${db}: criado (o ${achou} nativo le a CA daqui e nao cria o banco sozinho)"
+  else
+    echo "${db}: nao consegui criar o banco do ${achou}. A mao: mkdir -p ~/.pki/nssdb && certutil -N -d sql:\$HOME/.pki/nssdb --empty-password" >&2
+  fi
+  return 0
 }
 
 
@@ -334,10 +364,11 @@ cert_trust() {
     return 1
   fi
   if [[ ! -f "${CERT_CA}" ]]; then
-    echo "Falta: ${CERT_CA} -> ./lab.sh install-app --from nuvem" >&2
+    echo "Falta: ${CERT_CA}: a CA nasce na etapa infra. Termine o ./larcerto.sh up (ou ./larcerto.sh install-app) e rode de novo." >&2
     return 1
   fi
 
+  cert_cria_nssdb
   cert_bancos_nss
   if [[ "${#CERT_BANCOS[@]}" -eq 0 ]]; then
     echo "Nenhum banco NSS do usuario encontrado (abra o navegador uma vez e rode de novo)." >&2
@@ -396,7 +427,7 @@ cert_cloud_instala() {
   echo "Certificado do Horizon: ${destino} (root, 600)"
 
   if ! run_as_root grep -q horizon_https_front "${frontend}" 2>/dev/null; then
-    echo "Falta o frontend 443 do Horizon: rode ./lab.sh deploy uma vez"
+    echo "Falta o frontend 443 do Horizon: rode ./larcerto.sh deploy uma vez"
     return 0
   fi
   docker_cmd restart haproxy >/dev/null || rc=$?
@@ -434,7 +465,7 @@ cert_cloud() {
 }
 
 
-# Ponto de entrada de ./lab.sh cert [subcomando]
+# Ponto de entrada de ./larcerto.sh cert [subcomando]
 cert_main() {
   local sub="${1:-status}"
   if [[ $# -gt 0 ]]; then

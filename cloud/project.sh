@@ -3,7 +3,7 @@
 #   rede externa public, flavor ds1G, imagem ubuntu-22.04, projeto larcerto,
 #   grupo devops + usuario devops1 (member) e quotas.
 # Gera cloud/secrets/clouds.yaml (fora do git) para o Terraform/CLI como devops1.
-# Uso: ./cloud/bootstrap.sh
+# Uso: ./cloud/project.sh (ou a etapa project do ./larcerto.sh up / install-app)
 set -euo pipefail
 
 CLOUD_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -53,25 +53,35 @@ if [[ ! -x "${OPENSTACK}" ]]; then
   exit 1
 fi
 if [[ ! -f "${OS_CLIENT_CONFIG_FILE}" ]]; then
-  echo "Erro: ${OS_CLIENT_CONFIG_FILE} nao existe (rode ./lab.sh post-deploy)" >&2
+  echo "Erro: ${OS_CLIENT_CONFIG_FILE} nao existe (rode ./larcerto.sh post-deploy)" >&2
+  exit 1
+fi
+if [[ ! -r "${OS_CLIENT_CONFIG_FILE}" ]]; then
+  echo "Erro: sem permissao para ler ${OS_CLIENT_CONFIG_FILE} (o post-deploy gravou como root)." >&2
+  echo "Rode ./larcerto.sh up --from project: ele devolve o arquivo ao seu usuario." >&2
   exit 1
 fi
 
-# Logo depois do lab.sh start, o fix-wired reconecta o cabo e o VIP some por alguns segundos.
+# Logo depois do larcerto.sh start, o fix-wired reconecta o cabo e o VIP some por alguns segundos.
 # Sem esperar, um "show" que falha por rede vira "nao existe" e o create bate em recurso existente.
 step "Esperando a API do OpenStack responder"
 api_ok=0
+api_err="$(mktemp)"
 for _ in $(seq 1 "${API_WAIT_TRIES}"); do
-  if os network list -f value -c ID >/dev/null 2>&1; then
+  if os network list -f value -c ID >/dev/null 2>"${api_err}"; then
     api_ok=1
     break
   fi
   sleep 2
 done
 if [[ "${api_ok}" -ne 1 ]]; then
-  echo "Erro: a API do OpenStack nao respondeu em $((API_WAIT_TRIES * 2))s (teste ./lab.sh status)" >&2
+  echo "Erro: a API do OpenStack nao respondeu em $((API_WAIT_TRIES * 2))s (teste ./larcerto.sh status)" >&2
+  # ultima linha do cliente (ex.: "Cloud kolla-admin was not found", recusa de conexao): diz o motivo
+  [[ -s "${api_err}" ]] && echo "Ultimo erro do openstack: $(tail -1 "${api_err}")" >&2
+  rm -f "${api_err}"
   exit 1
 fi
+rm -f "${api_err}"
 
 err_file="$(mktemp)"
 trap 'rm -f "${err_file}"' EXIT
@@ -153,7 +163,7 @@ os quota set --instances 10 --cores 16 --ram 8192 --floating-ips 10 "${PROJECT}"
 auth_url="$(os endpoint list --service identity --interface public -f value -c URL | head -1)"
 clouds_file="${SECRETS_DIR}/clouds.yaml"
 (umask 077 && cat >"${clouds_file}" <<EOF
-# Gerado por cloud/bootstrap.sh - NAO commitar.
+# Gerado por cloud/project.sh - NAO commitar.
 clouds:
   larcerto-devops1:
     auth:

@@ -11,12 +11,20 @@ Para este projeto, isso ajuda a montar uma nuvem privada reproduzivel para os re
 
 ## 2) Requisitos minimos
 
+Requisitos do Kolla puro, segundo o quickstart oficial. Para este projeto (OpenStack + as 4 VMs da app),
+veja a tabela mínimo × recomendado em [`README.md`](../README.md#máquina).
+
 - Host Linux suportado (Ubuntu recomendado para estudo)
 - 8 GB RAM (recomendado 12+ GB para folga)
 - 40 GB disco (recomendado 80+ GB)
 - 2 interfaces de rede (ou ajuste para seu lab local)
 - Acesso `sudo`
 - Virtualizacao habilitada (se for criar VMs no compute local)
+
+> Neste repo, o `./larcerto.sh venv` faz o venv do passo 4, o `pip install` do passo 5, o
+> `kolla-ansible install-deps`, o cliente `openstack` e o `passwords.yml`, com os mesmos comandos. O `apt` do
+> passo 3 continua com você, e o `/etc/kolla` e o inventário do passo 5 não são usados: o lab lê
+> `kolla-config/` e `all-in-one` da raiz do repo. Abaixo, os comandos originais, para referência.
 
 ## 3) Dependencias do sistema (Ubuntu/Debian)
 
@@ -101,17 +109,20 @@ Este projeto ja inclui inventario (`all-in-one`) e config (`kolla-config/`).
 Para usar exatamente essa estrutura:
 
 ```bash
-./lab.sh all
+./larcerto.sh install
+./larcerto.sh up
 ```
 
-Esse comando sobe o projeto inteiro (OpenStack, nuvem, app e HTTPS do Horizon) e continua de uma etapa com `./lab.sh all --from <etapa>`. Numa máquina nova, rode antes `./lab.sh bootstrap`.
+Esses dois comandos sobem o projeto inteiro (OpenStack, nuvem, app e HTTPS do Horizon) e continuam de uma etapa com `--from <etapa>` (`./larcerto.sh install --from <etapa>` ou `./larcerto.sh up --from <etapa>`). Numa máquina nova o `install` também cria o venv e roda o `bootstrap-servers`; numa máquina já preparada, pula os dois (o `bootstrap-servers` reinicia o Docker). Antes, uma vez: a linha `sudo apt install` do venv.
+
+O `./larcerto.sh install` instala, configura e baixa as imagens com o `kolla-ansible pull`; o `./larcerto.sh up` faz o `deploy`, o `post-deploy`, as VMs e o HTTPS. Rode nessa ordem; dá para rodar um de cada vez.
 
 Só o OpenStack, em etapas:
 
 ```bash
-./lab.sh bootstrap
-./lab.sh prechecks
-./lab.sh deploy
+./larcerto.sh bootstrap-servers
+./larcerto.sh prechecks
+./larcerto.sh deploy
 ```
 
 ## 8) Pos-deploy e uso inicial
@@ -125,7 +136,7 @@ kolla-ansible post-deploy
 No repositorio:
 
 ```bash
-./lab.sh post-deploy
+./larcerto.sh post-deploy
 ```
 
 Instalar cliente OpenStack:

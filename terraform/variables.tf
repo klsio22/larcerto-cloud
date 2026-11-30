@@ -23,13 +23,13 @@ variable "flavor" {
 variable "public_key_path" {
   description = "Chave publica SSH do devops1 (a privada fica no host)"
   type        = string
-  default     = "~/.ssh/id_ed25519.pub"
+  default     = "~/.ssh/larcerto_ed25519.pub"
 }
 
 variable "private_key_path" {
   description = "Chave privada correspondente, usada pelo Ansible"
   type        = string
-  default     = "~/.ssh/id_ed25519"
+  default     = "~/.ssh/larcerto_ed25519"
 }
 
 variable "subnet_cidr" {

@@ -7,9 +7,10 @@ completo (router, redes e floating IPs) está em [`../docs/nuvem-larcerto.md`](n
 
 ```
 Host (Zorin) — cliente: Firefox/Brave e terminal (SSH)
-├─ enp9s0 ………… gerenciamento + internet (IP do host; VIP 192.168.1.250)
-├─ dummy0 ……… neutron_external_interface (não toca no cabo)
-├─ br-ex ………… 172.24.4.1/24 + NAT (lab.sh ext-net): host alcança os floating IPs
+├─ cabo ou Wi-Fi … só internet do host e saída (NAT) das VMs; o lab não mexe nelas
+├─ dummy1 ……… network_interface: rede só do host 10.99.0.1/24, VIP 10.99.0.250
+├─ dummy0 ……… neutron_external_interface (não toca placa real)
+├─ br-ex ………… 172.24.4.1/24 + NAT pela rota padrão (larcerto.sh ext-net): host alcança os floating IPs
 └─ Kolla AIO (containers)
      ├─ Horizon / APIs (HAProxy no VIP; https://cloud.larcerto.com.br) ← REQ12
      └─ Projeto OpenStack larcerto, usuário devops1                  ← REQ13
@@ -26,38 +27,42 @@ CA num servidor separado, fora do OpenStack; aqui eles ficam como VMs do projeto
 
 Portas: ver [`ports.md`](ports.md).
 
-## Por que enp9s0 + dummy0
+## Por que dummy1 + dummy0 (modo isolado)
 
 | Variável Kolla | Valor | Efeito |
 |----------------|-------|--------|
-| `network_interface` | `enp9s0` | APIs/VIP na LAN; cabo e internet do host **continuam** |
+| `network_interface` | `dummy1` | APIs/VIP numa rede só do host; cabo e Wi-Fi **não são tocados** |
 | `neutron_external_interface` | `dummy0` | Neutron não assume a NIC física |
-| `kolla_internal_vip_address` | `192.168.1.250` | Endpoint Horizon/APIs (confirmar IP livre na LAN) |
+| `kolla_internal_vip_address` | `10.99.0.250` | Endpoint Horizon/APIs; o host fica com `10.99.0.1/24` na `dummy1` |
 
-Colocar o cabo em `neutron_external_interface` (ou no `br-ex` do OVS) derruba a rede. Este lab usa só `dummy0` na externa. O fluxo normal (`lab.sh deploy` / `all` / `post-deploy`) corre `fix-wired` no fim; se a cabo ainda ficar sem IPv4, corre `./lab.sh fix-wired` de novo.
+Antes (até 26/11/2026) o VIP ficava no cabo (`enp9s0`, `192.168.1.250`): outra máquina tinha de trocar a
+placa e o IP, e um notebook só com Wi-Fi teria o VIP anunciado na rede sem fio. Agora nenhuma placa real
+recebe IP do lab; as VMs saem para a internet pelo NAT do `ext-net`, pela placa da rota padrão (cabo ou
+Wi-Fi). Colocar uma placa real em `neutron_external_interface` (ou no `br-ex` do OVS) continua derrubando a
+rede: a externa é sempre a `dummy0`. O `fix-wired` só age se `network_interface` for uma placa física.
 
 ## Aula → passo
 
 | Módulo | Foco | Passo neste lab |
 |--------|------|-----------------|
-| 06 | Implantar nuvem privada | Preparar host, `dummy0`, `lab.sh` Kolla (bootstrap → deploy) |
-| 07 | Projeto e instâncias via Horizon | REQ13–REQ15: projeto `larcerto` (`cloud/bootstrap.sh`) e VMs (Terraform); Horizon para mostrar no vídeo |
+| 06 | Implantar nuvem privada | Preparar host, `dummy0`, `larcerto.sh` Kolla (bootstrap-servers → deploy) |
+| 07 | Projeto e instâncias via Horizon | REQ13–REQ15: projeto `larcerto` (`cloud/project.sh`) e VMs (Terraform); Horizon para mostrar no vídeo |
 | 08 | CLI OpenStack | Alternativa ao Horizon para imagens/flavors/instâncias |
 | 09–10 | Terraform / Ansible | `terraform/` cria as 4 VMs, `ansible/` configura dns → ca → db → web (REQ25, usado também no Trabalho 1) |
 
 ## Checklist pré-deploy (aluno)
 
-1. Venv Kolla ativo (`~/venvs/kolla`) e `kolla-ansible install-deps` já feito.
-2. Conferir VIP livre: `ping -c1 192.168.1.250` (não deve responder se estiver livre).
-3. Revisar [`../kolla-config/globals.yml`](../kolla-config/globals.yml): `enp9s0`, `dummy0`, VIP.
-4. Máquina nova: `./lab.sh bootstrap` (uma vez).
-5. Subir tudo: `./lab.sh all` (prep → Kolla → projeto → Terraform → Ansible → HTTPS do Horizon;
-   continuar de uma etapa com `--from <etapa>`). O passo `prereqs` avisa se falta o cliente
+1. Venv Kolla pronto (`./larcerto.sh venv`: cria `~/venvs/kolla` e roda `kolla-ansible install-deps`).
+2. Conferir a faixa do VIP livre no host: `ip route | grep '10\.99\.0\.'` vazio antes do primeiro `prep` (VPN ou rede da faculdade na mesma faixa colidiria; depois do `prep` aparece a `dummy1`).
+3. Revisar [`../kolla-config/globals.yml`](../kolla-config/globals.yml): `dummy1`, `dummy0`, VIP.
+4. Máquina nova: nada a mais; o `install` roda o `bootstrap-servers` quando o host ainda não foi preparado.
+5. Subir tudo: `./larcerto.sh install` e depois `./larcerto.sh up` (venv → prereqs → prep → bootstrap-servers → clean-kolla → prechecks → pull → ready → deploy → post-deploy → start → project → Terraform → Ansible → HTTPS do Horizon; as duas fases rodam separadas;
+   continuar de uma etapa com `--from <etapa>` em cada uma). O passo `prereqs` avisa se falta o cliente
    `openstack` no venv.
 6. Abrir: `https://larcerto.com.br` (app) e `https://cloud.larcerto.com.br` (Horizon), com a CA
-   importada (`./lab.sh cert trust`).
+   importada (`./larcerto.sh cert trust`).
 
-Estado / parar / subir: `./lab.sh status` · `./lab.sh vms` · `./lab.sh stop` · `./lab.sh start-app`
+Estado / parar / subir: `./larcerto.sh status` · `./larcerto.sh vms` · `./larcerto.sh stop` · `./larcerto.sh start-app`
 
 ## Pós-nuvem
 
