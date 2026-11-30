@@ -1,4 +1,4 @@
-# Comandos Kolla (venv, bootstrap-servers, prechecks, deploy, post-deploy, stop-kolla) via kolla-ansible.
+# Comandos Kolla (venv, bootstrap-servers, prechecks, pull, deploy, post-deploy, stop-kolla) via kolla-ansible.
 # Carregado pelo larcerto.sh; so define funcoes e variaveis. Sem o antigo wrapper na raiz.
 # shellcheck shell=bash
 
@@ -120,11 +120,23 @@ cmd_venv() {
   kolla_ensure_py_module docker docker
   kolla_ensure_py_module dbus dbus-python
   step "Colecoes do Ansible (kolla-ansible install-deps)"
+  kolla_own_collections
   # install-deps chama ansible-galaxy pelo PATH: sem o venv ativado, so o bin do venv o tem
   PATH="${bin}:${PATH}" "${bin}/kolla-ansible" install-deps
   : >"${mark}"
   venv_passwords
   echo "venv OK: ${VENV_PATH}"
+}
+
+# Versoes antigas rodavam o kolla-ansible (root) gravando __pycache__ de root nas colecoes da home, e
+# o install-deps (ansible-galaxy --force) falhava ao reinstalar: devolve a pasta ao usuario antes.
+kolla_own_collections() {
+  local dir="${HOME}/.ansible/collections"
+  [[ -d "${dir}" ]] || return 0
+  [[ -n "$(find "${dir}" ! -writable -print -quit 2>/dev/null)" ]] || return 0
+  echo "colecoes com arquivos de root em ${dir}: devolvendo ao usuario $(id -un)"
+  run_as_root chown -R "$(id -u):$(id -g)" "${dir}"
+  run_as_root chmod -R u+rwX "${dir}"
 }
 
 # ensure_py_module <modulo> <pacote pip>: instala no venv se o import falhar.
@@ -175,12 +187,15 @@ kolla_run_step() {
   fi
 
   # Kolla precisa de root (become). Sem sudo NOPASSWD, usa Docker+nsenter.
+  # PYTHONDONTWRITEBYTECODE: como root, o Python gravava __pycache__ de root nas colecoes da home do
+  # usuario, e o clear-all nao conseguia apaga-las.
   run_as_root env \
     "PATH=${VENV_PATH}/bin:${PATH}" \
     "HOME=${ORIGINAL_HOME}" \
     "USER=root" \
     "LOGNAME=root" \
     "SUDO_USER=${ORIGINAL_USER}" \
+    "PYTHONDONTWRITEBYTECODE=1" \
     "ANSIBLE_COLLECTIONS_PATH=${ORIGINAL_HOME}/.ansible/collections:/usr/share/ansible/collections" \
     "${cmd[@]}"
 }
@@ -196,7 +211,7 @@ kolla_run() {
 
   case "${action}" in
     bootstrap) steps=(bootstrap-servers) ;;
-    prechecks|deploy|post-deploy|stop|destroy) steps=("${action}") ;;
+    prechecks|deploy|post-deploy|stop|destroy|pull) steps=("${action}") ;;
     *)
       echo "Uso: ./larcerto.sh {bootstrap-servers|prechecks|deploy|post-deploy|stop-kolla}" >&2
       exit 1
@@ -213,6 +228,22 @@ kolla_run() {
   for s in "${steps[@]}"; do
     kolla_run_step "${s}"
   done
+  [[ "${action}" != post-deploy ]] || kolla_own_config
+}
+
+# O post-deploy do Kolla grava os openrc e o clouds.yaml com dono = quem roda o Ansible (root, aqui) e
+# modo 0600: o usuario nao le, e o openstack responde "Cloud kolla-admin was not found". Devolve ao
+# usuario so o que ele nao consegue ler (o modo 0600 fica).
+kolla_own_config() {
+  local f who
+  local -a presos=()
+  who="${ORIGINAL_USER:-$(id -un)}"
+  for f in "${CONFIG_DIR}/clouds.yaml" "${CONFIG_DIR}"/*-openrc*.sh; do
+    [[ -e "${f}" && ! -r "${f}" ]] && presos+=("${f}")
+  done
+  [[ "${#presos[@]}" -gt 0 ]] || return 0
+  echo "clouds.yaml/openrc de root em ${CONFIG_DIR}: devolvendo ao usuario ${who}"
+  run_as_root chown "$(id -u "${who}"):$(id -g "${who}")" "${presos[@]}"
 }
 
 # O Kolla (precheck do rabbitmq) exige que o hostname resolva so para o IP do network_interface.
@@ -229,7 +260,7 @@ kolla_check_hostname() {
   got="$({ getent ahostsv4 "${host}" || true; } | awk '{ print $1 }' | sort -u | paste -sd ' ' -)"
   [[ "${got}" == "${ip}" ]] && return 0
   echo "Erro: o hostname '${host}' resolve para '${got:-nada}', mas o Kolla exige so o IP da ${ifc} (${ip})." >&2
-  echo "Rode ./larcerto.sh bootstrap-servers (o ./larcerto.sh all faz sozinho): ele grava ${ip} no /etc/hosts e tira a linha 127.0.1.1 do hostname." >&2
+  echo "Rode ./larcerto.sh bootstrap-servers (o ./larcerto.sh install faz sozinho): ele grava ${ip} no /etc/hosts e tira a linha 127.0.1.1 do hostname." >&2
   return 1
 }
 

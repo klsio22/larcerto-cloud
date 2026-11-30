@@ -12,7 +12,7 @@ cmd_vms() {
     return 1
   fi
   if [[ ! -f "${CLOUDS_YAML}" ]]; then
-    echo "Falta: cloud/secrets/clouds.yaml (credencial do devops1) -> ./cloud/projeto.sh" >&2
+    echo "Falta: cloud/secrets/clouds.yaml (credencial do devops1) -> ./cloud/project.sh" >&2
     return 1
   fi
   if [[ ! -x "${OPENSTACK_BIN}" ]]; then
@@ -50,6 +50,6 @@ ssh = [r for r in rows if r[1] == "ACTIVE" and r[3] != "-"]
 if ssh:
     print()
     for name, _, _, floating in ssh:
-        print(f"ssh -i ~/.ssh/id_ed25519 ubuntu@{floating}   # {name}")
+        print(f"ssh -i ~/.ssh/larcerto_ed25519 ubuntu@{floating}   # {name}")
 ' "${VMS_PUBLIC_CIDR}" <<<"${json}"
 }

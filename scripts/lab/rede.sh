@@ -49,20 +49,20 @@ host_net_up() {
     run_as_root ip link add "${nif}" type dummy
     echo "${nif} criada (rede so do host)."
   fi
-  if ! ip -4 -o addr show "${nif}" 2>/dev/null | grep -q "inet ${cidr} "; then
+  if ! grep -q "inet ${cidr} " <<<"$(ip -4 -o addr show "${nif}" 2>/dev/null)"; then
     run_as_root ip addr add "${cidr}" dev "${nif}"
   fi
   # dummy nasce sem MULTICAST; o keepalived anuncia o VIP por VRRP multicast e, sem a flag,
   # desliga a instancia ("does not support multicast ... disabling") e o VIP nunca aparece.
-  if ! ip -br link show "${nif}" 2>/dev/null | grep -qE '[<,]MULTICAST[,>]'; then
+  if ! grep -qE '[<,]MULTICAST[,>]' <<<"$(ip -br link show "${nif}" 2>/dev/null)"; then
     run_as_root ip link set "${nif}" multicast on
     # keepalived ja no ar desligou a instancia ao subir: so volta a ler a interface reiniciando
-    if docker_cmd ps --format '{{.Names}}' 2>/dev/null | grep -qx keepalived; then
+    if grep -qx keepalived <<<"$(docker_cmd ps --format '{{.Names}}' 2>/dev/null)"; then
       docker_cmd restart keepalived >/dev/null
       echo "keepalived reiniciado (${nif} agora com multicast)."
     fi
   fi
-  if ! ip -br link show "${nif}" 2>/dev/null | grep -q 'UP'; then
+  if ! grep -q 'UP' <<<"$(ip -br link show "${nif}" 2>/dev/null)"; then
     run_as_root ip link set "${nif}" up
   fi
   echo "${nif} ativa: ${cidr} (VIP $(vip_address))"
@@ -100,7 +100,7 @@ cmd_dummy0() {
     echo "${ext} criada."
   fi
   # Evita sudo/Docker se ja estiver UP
-  if ! ip -br link show "${ext}" 2>/dev/null | grep -q 'UP'; then
+  if ! grep -q 'UP' <<<"$(ip -br link show "${ext}" 2>/dev/null)"; then
     run_as_root ip link set "${ext}" up
   fi
   echo "${ext} esta ativa."
@@ -163,7 +163,7 @@ cmd_fix_wired() {
   sleep 2
   step "Enderecos em ${nif}"
   ip -br addr show "${nif}" | sed 's/^/    /'
-  if ! ip -4 -o addr show "${nif}" 2>/dev/null | grep -q 'inet '; then
+  if ! grep -q 'inet ' <<<"$(ip -4 -o addr show "${nif}" 2>/dev/null)"; then
     echo "FALHA: ${nif} sem IPv4. Verifica cabo/DHCP." >&2
     return 1
   fi
@@ -234,7 +234,7 @@ cmd_ext_net() {
         run_as_root iptables -t "${table}" ${line/#-A /-D } || return 1
       done < <(grep -- "--comment ${EXT_NET_TAG}" <<<"${current}")
     done
-    if ip -4 -o addr show br-ex 2>/dev/null | grep -q "inet ${EXT_NET_GW} "; then
+    if grep -q "inet ${EXT_NET_GW} " <<<"$(ip -4 -o addr show br-ex 2>/dev/null)"; then
       run_as_root ip addr del "${EXT_NET_GW}" dev br-ex || return 1
     fi
     echo "ext-net removido. (net.ipv4.ip_forward fica como esta: o Docker tambem depende dele)"
@@ -247,7 +247,7 @@ cmd_ext_net() {
     return 1
   fi
   step "ext-net: br-ex com ${EXT_NET_GW} e NAT de ${EXT_NET_CIDR} via ${nif} (rota padrao)"
-  if ! ip -4 -o addr show br-ex 2>/dev/null | grep -q "inet ${EXT_NET_GW} "; then
+  if ! grep -q "inet ${EXT_NET_GW} " <<<"$(ip -4 -o addr show br-ex 2>/dev/null)"; then
     run_as_root ip addr add "${EXT_NET_GW}" dev br-ex || return 1
   fi
   run_as_root ip link set br-ex up || return 1

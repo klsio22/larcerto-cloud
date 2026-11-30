@@ -1,16 +1,18 @@
-# limpa-kolla: tira do caminho um Kolla quebrado antes do prechecks/deploy.
+# clean-kolla: tira do caminho um Kolla quebrado antes do prechecks/deploy.
 # Carregado pelo larcerto.sh; so define funcoes.
 #
 # Dois restos que travam o prechecks (visto em 27/11/2026, depois que as imagens sumiram do Docker):
 #   1. container do Kolla cuja imagem nao existe mais: nao religa ("snapshot ... does not exist");
 #   2. processo de container que o Docker ja esqueceu, ainda vivo num docker-<id>.scope do systemd,
-#      segurando portas do VIP (3306 do MariaDB, 5672 do RabbitMQ).
+#      segurando portas do VIP (3306 do MariaDB, 5672 do RabbitMQ);
+#   3. sockets do libvirt que o nova_libvirt deixou em /run/libvirt ao morrer (ele divide o /run com o
+#      host): o prechecks ve o libvirt-sock e acusa "host libvirt is running" (visto em 29/11/2026).
 # Volumes nunca sao apagados: o deploy recria os containers em cima dos mesmos dados.
 # shellcheck shell=bash
 
 # 0 = o scope roda o kolla_start (todo container do Kolla comeca por ele).
 limpa_scope_e_kolla() {
-  systemd-cgls --no-pager -u "$1" 2>/dev/null | grep -q 'kolla_start'
+  grep -q 'kolla_start' <<<"$(systemd-cgls --no-pager -u "$1" 2>/dev/null)"
 }
 
 # 0 = a imagem nao existe (o Docker respondeu "No such image"); 1 = existe; 2 = o Docker nao respondeu.
@@ -34,9 +36,38 @@ limpa_para_scope() {
   fi
 }
 
-cmd_limpa_kolla() {
+LIBVIRT_RUN_DIR="${LIBVIRT_RUN_DIR:-/run/libvirt}"
+# Servicos do libvirt do host que, ativos, fazem o socket ser de verdade (fora o HOST_LIBVIRT_UNITS do common.sh).
+LIBVIRT_HOST_UNITS_EXTRA=(libvirtd-ro.socket libvirtd-admin.socket virtqemud.socket virtqemud)
+
+# Apaga os sockets de /run/libvirt so quando ninguem os usa: o nova_libvirt nao esta rodando, nenhum libvirt
+# do host esta ativo (servico ou processo) e nenhum processo escuta neles. Saida: o numero de apagados.
+limpa_sockets_libvirt() {
+  local f u
+  local -a socks=()
+  for f in "${LIBVIRT_RUN_DIR}"/*; do
+    [[ -S "${f}" ]] && socks+=("${f}")
+  done
+  [[ "${#socks[@]}" -gt 0 ]] || { echo 0; return 0; }
+  # Docker sem resposta: nao da para saber se o nova_libvirt roda; nao apaga.
+  if ! u="$(docker_cmd ps -q --filter 'name=^nova_libvirt$' --filter status=running)"; then
+    echo "Erro: o Docker nao respondeu sobre o nova_libvirt; sockets do libvirt ficam" >&2
+    echo 0
+    return 0
+  fi
+  [[ -z "${u}" ]] || { echo 0; return 0; }
+  for u in "${HOST_LIBVIRT_UNITS[@]}" "${LIBVIRT_HOST_UNITS_EXTRA[@]}"; do
+    systemctl is-active --quiet "${u}" 2>/dev/null && { echo 0; return 0; }
+  done
+  pgrep -x 'libvirtd|virtqemud|virtlogd' >/dev/null 2>&1 && { echo 0; return 0; }
+  grep -qF "${LIBVIRT_RUN_DIR}/" <<<"$(ss -xlH 2>/dev/null)" && { echo 0; return 0; }
+  run_as_root rm -f -- "${socks[@]}" >&2 || { echo 0; return 1; }
+  echo "${#socks[@]}"
+}
+
+cmd_clean_kolla() {
   if [[ $# -gt 0 ]]; then
-    echo "Uso: ./larcerto.sh limpa-kolla" >&2
+    echo "Uso: ./larcerto.sh clean-kolla" >&2
     return 1
   fi
   local n=0 id img nome scope conhecidos lista rc
@@ -77,9 +108,17 @@ cmd_limpa_kolla() {
     n=$((n + 1))
   done < <(systemctl list-units 'docker-*.scope' --plain --no-legend 2>/dev/null | awk '{ print $1 }')
 
+  # 3. sockets orfaos do libvirt (o nova_libvirt morreu e deixou em /run/libvirt).
+  local socks
+  socks="$(limpa_sockets_libvirt)" || return 1
+  if [[ "${socks}" -gt 0 ]]; then
+    echo "apagados: ${socks} socket(s) orfao(s) do libvirt em ${LIBVIRT_RUN_DIR} (o nova_libvirt parou e deixou)"
+    n=$((n + socks))
+  fi
+
   if [[ "${n}" -eq 0 ]]; then
-    echo "limpa-kolla: nada a limpar"
+    echo "clean-kolla: nada a limpar"
   else
-    echo "limpa-kolla: ${n} item(ns) limpo(s); o deploy recria os containers"
+    echo "clean-kolla: ${n} item(ns) limpo(s); o deploy recria os containers"
   fi
 }

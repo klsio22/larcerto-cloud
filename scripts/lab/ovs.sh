@@ -4,7 +4,7 @@
 
 
 ovs_db_running() {
-  docker_cmd ps --format '{{.Names}}' 2>/dev/null | grep -qx openvswitch_db
+  grep -qx openvswitch_db <<<"$(docker_cmd ps --format '{{.Names}}' 2>/dev/null)"
 }
 
 
@@ -19,7 +19,7 @@ br_ex_ports() {
 mgmt_on_br_ex() {
   local nif
   nif="$(network_iface)"
-  br_ex_ports | grep -qx "${nif}"
+  grep -qx "${nif}" <<<"$(br_ex_ports)"
 }
 
 
@@ -51,7 +51,7 @@ warn_or_fail_mgmt_on_br_ex() {
     return 0
   fi
   printf '%s\n' "${ports}" | sed 's/^/    /'
-  if printf '%s\n' "${ports}" | grep -qx "${nif}"; then
+  if grep -qx "${nif}" <<<"$(printf '%s\n' "${ports}")"; then
     echo "    AVISO: ${nif} (network_interface) esta em br-ex — cabo sem IPv4"
     echo "    Corre: ./larcerto.sh fix-wired"
     if [[ "${mode}" == "fail" ]]; then
@@ -103,7 +103,7 @@ cmd_test_ovs() {
   docker_cmd ps -a --filter name=openvswitch --format '    {{.Names}}\t{{.Status}}' || true
   local c
   for c in openvswitch_db openvswitch_vswitchd; do
-    if ! docker_cmd ps --format '{{.Names}}' | grep -qx "$c"; then
+    if ! grep -qx "$c" <<<"$(docker_cmd ps --format '{{.Names}}')"; then
       echo "    FALHA: $c nao esta Up"
       fail=1
     fi

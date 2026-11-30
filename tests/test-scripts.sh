@@ -48,6 +48,11 @@ setup_sandbox() {
   write_globals 'network_interface: "enp9s0"' 'neutron_external_interface: "dummy0"' \
     'kolla_internal_vip_address: "192.168.1.250"'
   echo 'ID=ubuntu' >"${T}/os-release"
+  # /run/libvirt do sandbox: o clean-kolla nunca olha o do host
+  mkdir -p "${T}/libvirt-run"
+  export LIBVIRT_RUN_DIR="${T}/libvirt-run"
+  # /dev/kvm e a regra do udev do Kolla do sandbox (ausentes: o start nao mexe no kvm)
+  export KVM_DEV="${T}/dev-kvm" KOLLA_KVM_RULE="${T}/99-kolla-kvm.rules"
   # /sys/class/net falso: so placas fisicas tem device/
   mkdir -p "${T}/sys/enp9s0/device" "${T}/sys/eth9/device" "${T}/sys/wlp3s0/device"
   : >"${T}/log"
@@ -349,7 +354,9 @@ test_missing_py_modules_installed() {
 # venv modelo em $T/venvtpl. O pip falso "instala" criando os binarios; FAKE_PIP_FAIL=<texto>
 # faz o primeiro pip com esse texto falhar.
 setup_venv_fakes() {
-  export VENV_PATH="${T}/newvenv" KOLLA_BIN="${T}/newvenv/bin/kolla-ansible"
+  # HOME do sandbox: o venv olha ~/.ansible/collections e nao pode ver a home real
+  export HOME="${T}/home" VENV_PATH="${T}/newvenv" KOLLA_BIN="${T}/newvenv/bin/kolla-ansible"
+  mkdir -p "${HOME}"
   rm -f "${T}/project/kolla-config/passwords.yml"
   mkdir -p "${T}/venvtpl/bin"
   fake git 'exit 0'
@@ -465,6 +472,25 @@ test_venv_partial_failure() {
   if grep -q 'kolla-ansible@master' "${T}/log"; then fail "reinstalou o kolla-ansible"; return 1; fi
   grep -q '^pip install python-openstackclient' "${T}/log" || fail "nao retomou o openstackclient" || return 1
   [[ -f "${VENV_PATH}/.larcerto-venv" ]] || fail "sem a marca no fim" || return 1
+}
+
+test_venv_root_owned_collections() {
+  setup_venv_fakes
+  local d="${HOME}/.ansible/collections" preso
+  preso="${d}/ansible_collections/ansible/utils/plugins/filter/__pycache__"
+  mkdir -p "${preso}"
+  : >"${preso}/ipaddr.cpython-314.pyc"
+  chmod 555 "${preso}"
+  run_lab venv
+  chmod -R u+w "${d}" 2>/dev/null || true
+  expect_rc 0 || return 1
+  local own mode deps
+  own="$(log_line "sudo chown -R $(id -u):$(id -g) ${d}")"
+  mode="$(log_line "sudo chmod -R u+rwX ${d}")"
+  deps="$(log_line "kolla install-deps")"
+  [[ -n "${own}" && -n "${mode}" ]] || fail "nao devolveu as colecoes ao usuario" || return 1
+  [[ -n "${deps}" && "${own}" -lt "${deps}" && "${mode}" -lt "${deps}" ]] || fail "chown/chmod depois do install-deps" || return 1
+  grep -qF "colecoes com arquivos de root em ${d}: devolvendo ao usuario" "${T}/out" || fail "sem o aviso" || return 1
 }
 
 test_venv_resume_without_pip() {
@@ -898,6 +924,61 @@ test_extnet_without_brex_fails() {
   expect_rc 1
 }
 
+# regra do Kolla com GROUP="42427" e o /dev/kvm (falso) com outro grupo: cria o grupo, recarrega o udev,
+# reaplica a regra e, como o grupo nao mudou (o udevadm e falso), faz o chgrp
+kvm_fakes() {
+  : >"${KVM_DEV}"
+  printf '# Part of Kolla\nKERNEL=="kvm", GROUP="%s", MODE="0660"\n' "${1:-42427}" >"${KOLLA_KVM_RULE}"
+  fake getent 'if [[ "$1" == group && "$2" == 42427 ]]; then [[ "${FAKE_GRUPO_42427:-0}" == 1 ]] && echo "kolla-qemu:x:42427:"; [[ "${FAKE_GRUPO_42427:-0}" == 1 ]]; exit; fi; exec /usr/bin/getent "$@"'
+}
+
+test_start_kvm_group_for_kolla() {
+  export FAKE_CONTAINER_IDS="k1"
+  kvm_fakes
+  run_lab start
+  expect_rc 0 || return 1
+  local g u c d
+  g="$(grep -nx 'sudo groupadd -g 42427 kolla-qemu' "${T}/log" | head -1 | cut -d: -f1)"
+  u="$(grep -nx 'sudo udevadm control --reload' "${T}/log" | head -1 | cut -d: -f1)"
+  c="$(grep -nx 'sudo udevadm trigger --action=add --subsystem-match=misc --sysname-match=kvm' "${T}/log" | head -1 | cut -d: -f1)"
+  d="$(grep -nxF "sudo chgrp 42427 ${KVM_DEV}" "${T}/log" | head -1 | cut -d: -f1)"
+  [[ -n "${g}" && -n "${u}" && -n "${c}" && -n "${d}" && "${g}" -lt "${u}" && "${u}" -lt "${c}" && "${c}" -lt "${d}" ]] \
+    || fail "ordem groupadd/reload/trigger/chgrp (${g}/${u}/${c}/${d})" || return 1
+  grep -qxF "${KVM_DEV} agora e do grupo 42427 (qemu do nova_libvirt)." "${T}/out" || fail "sem a linha do kvm" || return 1
+  # grupo ja existe: nao cria de novo
+  : >"${T}/log"
+  export FAKE_GRUPO_42427=1
+  run_lab start
+  expect_rc 0 || return 1
+  if grep -q 'groupadd' "${T}/log"; then fail "criou o grupo que ja existia" || return 1; fi
+  grep -qxF "sudo chgrp 42427 ${KVM_DEV}" "${T}/log" || fail "sem o chgrp com o grupo ja existente"
+}
+
+test_start_kvm_untouched() {
+  export FAKE_CONTAINER_IDS="k1"
+  # sem a regra do Kolla: nao mexe no kvm
+  : >"${KVM_DEV}"
+  run_lab start
+  expect_rc 0 || return 1
+  if grep -qE 'groupadd|udevadm|chgrp' "${T}/log"; then fail "mexeu no kvm sem a regra do Kolla" || return 1; fi
+  # regra com o gid que o /dev/kvm ja tem: so confirma
+  kvm_fakes "$(stat -c %g "${KVM_DEV}")"
+  : >"${T}/log"
+  run_lab start
+  expect_rc 0 || return 1
+  if grep -qE 'groupadd|udevadm|chgrp' "${T}/log"; then fail "mexeu no kvm que ja estava certo" || return 1; fi
+  grep -qF "ja e do grupo" "${T}/out" || fail "sem a linha ja e do grupo"
+}
+
+# Com pipefail, "cmd | grep -q X" falha quando o grep sai cedo e o cmd morre com SIGPIPE: o teste vira "nao
+# tem" e o script repete a acao (visto em 30/11/2026: "ip addr add" de novo -> "Address already assigned").
+# Forma segura: grep -q X <<<"$(cmd)".
+test_no_pipe_into_grep_q() {
+  local achados
+  achados="$(grep -nE '(^|[^|])\| *grep -q' "${PROJECT_DIR}/larcerto.sh" "${PROJECT_DIR}"/scripts/*.sh "${PROJECT_DIR}"/scripts/*/*.sh "${PROJECT_DIR}"/cloud/*.sh 2>/dev/null || true)"
+  [[ -z "${achados}" ]] || fail "pipeline para grep -q (use grep -q ... <<<\"\$(cmd)\"): ${achados}"
+}
+
 test_start_applies_extnet() {
   export FAKE_CONTAINER_IDS="k1"
   run_lab start
@@ -918,7 +999,7 @@ test_dnshost_split_dns() {
 # ---------------------------------------------------------------- Trabalho 1: arquivos
 
 test_bootstrap_is_guarded() {
-  local f="${PROJECT_DIR}/cloud/projeto.sh"
+  local f="${PROJECT_DIR}/cloud/project.sh"
   bash -n "${f}" || fail "bash -n falhou" || return 1
   # Todo "os <recurso> create" fica dentro de um "if ! exists <recurso> ...".
   local creates guarded kind
@@ -932,12 +1013,12 @@ test_bootstrap_is_guarded() {
   [[ "${creates}" -ge 7 && "${guarded}" -eq "${creates}" ]] || fail "creates=${creates} protegidos=${guarded}"
 }
 
-# Sandbox do cloud/projeto.sh real com um cliente openstack falso.
+# Sandbox do cloud/project.sh real com um cliente openstack falso.
 # FAKE_API_DOWN=N: as N primeiras chamadas de "network list" falham (VIP fora do ar).
 # FAKE_NET_SHOW_FAIL=1: "network show" falha; FAKE_NET_CREATE=in-use|other: erro no create.
 bootstrap_sandbox() {
   mkdir -p "${T}/project/cloud/secrets" "${T}/cache" "${T}/state"
-  cp "${PROJECT_DIR}/cloud/projeto.sh" "${T}/project/cloud/projeto.sh"
+  cp "${PROJECT_DIR}/cloud/project.sh" "${T}/project/cloud/project.sh"
   : >"${T}/admin-clouds.yaml"
   echo 'senha-falsa' >"${T}/project/cloud/secrets/devops1.password"
   rm -f "${T}/state/api" "${T}/project/cloud/secrets/clouds.yaml"
@@ -970,7 +1051,7 @@ EOF
 }
 
 run_bootstrap() {
-  "${REAL_BASH}" "${T}/project/cloud/projeto.sh" >"${T}/out" 2>"${T}/err"
+  "${REAL_BASH}" "${T}/project/cloud/project.sh" >"${T}/out" 2>"${T}/err"
   RC=$?
 }
 
@@ -992,6 +1073,25 @@ test_bootstrap_waits_for_api() {
   expect_rc 1 || return 1
   grep -q 'nao respondeu' "${T}/err" || fail "sem mensagem da API fora do ar" || return 1
   ! grep -q '^openstack [a-z]* create' "${T}/log" || fail "criou recurso sem a API responder" || return 1
+}
+
+test_bootstrap_unreadable_clouds() {
+  bootstrap_sandbox
+  chmod 000 "${T}/admin-clouds.yaml"
+  run_bootstrap
+  chmod 600 "${T}/admin-clouds.yaml"
+  expect_rc 1 || return 1
+  grep -qF "sem permissao para ler ${T}/admin-clouds.yaml" "${T}/err" || fail "sem a mensagem de permissao" || return 1
+  grep -qF './larcerto.sh all --from project' "${T}/err" || fail "sem o comando que resolve" || return 1
+  if grep -q '^openstack ' "${T}/log"; then fail "chamou o openstack sem ler o clouds.yaml" || return 1; fi
+}
+
+test_bootstrap_shows_api_error() {
+  bootstrap_sandbox
+  export FAKE_API_DOWN=999 API_WAIT_TRIES=1
+  run_bootstrap
+  expect_rc 1 || return 1
+  grep -qxF 'Ultimo erro do openstack: Unable to establish connection' "${T}/err" || fail "sem o ultimo erro do cliente"
 }
 
 test_bootstrap_skips_physnet_in_use() {
@@ -2852,7 +2952,8 @@ install_sandbox() {
   mkdir -p "${HOME}/.ssh" "${T}/project/cloud/secrets" "${T}/project/ansible/group_vars/all" \
     "${T}/project/ansible/inventory" "${T}/project/terraform" "${T}/project/tests" \
     "${T}/vms" "${T}/fixtures/src"
-  : >"${HOME}/.ssh/id_ed25519.pub"
+  : >"${HOME}/.ssh/larcerto_ed25519.pub"
+  : >"${HOME}/.ssh/larcerto_ed25519"
   echo 'db_password: senha-de-teste' >"${T}/project/ansible/group_vars/all/secrets.yml"
   : >"${T}/project/cloud/secrets/clouds.yaml"
   printf '[dns]\ndns ansible_host=172.24.4.10\n[web]\nweb ansible_host=172.24.4.13\n' \
@@ -2920,24 +3021,26 @@ EOF
   cat >"${T}/venv/bin/ansible-playbook" <<'EOF'
 #!/usr/bin/env bash
 s=""
-case "$*" in *"dns,ca"*) s=nuvem ;; *"db,web"*) s=app ;; esac
+case "$*" in *"dns,ca"*) s=infra ;; *"db,web"*) s=app ;; esac
 echo "ansible-playbook $* cwd=$(basename "$PWD")" >>"$FAKE_LOG"
 [[ -n "$s" && "${FAKE_FAIL:-}" == "$s" ]] && exit "${FAKE_RC:-7}"
 exit 0
 EOF
-  printf '#!/usr/bin/env bash\necho projeto >>"$FAKE_LOG"\n[[ "${FAKE_FAIL:-}" == projeto ]] && exit "${FAKE_RC:-7}"\nexit 0\n' \
-    >"${T}/project/cloud/projeto.sh"
+  printf '#!/usr/bin/env bash\necho project >>"$FAKE_LOG"\n[[ "${FAKE_FAIL:-}" == project ]] && exit "${FAKE_RC:-7}"\nexit 0\n' \
+    >"${T}/project/cloud/project.sh"
   printf '#!/usr/bin/env bash\necho checks >>"$FAKE_LOG"\n[[ "${FAKE_FAIL:-}" == checks ]] && exit "${FAKE_RC:-7}"\nexit 0\n' \
     >"${T}/project/tests/cloud-checks.sh"
-  chmod +x "${T}/bin/"* "${T}/venv/bin/"* "${T}/project/cloud/projeto.sh" "${T}/project/tests/cloud-checks.sh"
+  chmod +x "${T}/bin/"* "${T}/venv/bin/"* "${T}/project/cloud/project.sh" "${T}/project/tests/cloud-checks.sh"
 }
 
 # Tira um pre-requisito por vez (ou todos, conforme o nome).
 break_item() {
   case "$1" in
     openstack) rm -f "${VENV_PATH}/bin/openstack" ;;
-    ssh) rm -f "${HOME}/.ssh/id_ed25519.pub" ;;
-    secrets) rm -f "${T}/project/ansible/group_vars/all/secrets.yml" ;;
+    # so a privada: o prereqs nao sobrescreve a chave e falha com o comando que refaz o .pub
+    ssh) rm -f "${HOME}/.ssh/larcerto_ed25519.pub" ;;
+    # sem o arquivo o prereqs sorteia a senha; com o valor de exemplo ele pede para trocar
+    secrets) echo 'db_password: troque-esta-senha' >"${T}/project/ansible/group_vars/all/secrets.yml" ;;
     containers) export FAKE_CONTAINER_IDS="" ;;
     terraform) rm -f "${T}/bin/terraform"; export FAKE_DOWNLOAD_FAIL=1 ;;
   esac
@@ -2951,21 +3054,21 @@ test_install_each_missing_exit_1() {
     run_lab install-app
     expect_rc 1 || return 1
     grep -q '^Falta:' "${T}/err" || fail "${item}: sem linha Falta" || return 1
-    ! grep -q '^terraform \|^projeto$\|^ansible-playbook \|^systemctl \|^docker start' "${T}/log" \
+    ! grep -q '^terraform \|^project$\|^ansible-playbook \|^systemctl \|^docker start' "${T}/log" \
       || fail "${item}: alguma etapa rodou" || return 1
   done
 }
 
 test_install_all_missing_lists_each() {
   install_sandbox
-  rm -f "${VENV_PATH}/bin/openstack" "${HOME}/.ssh/id_ed25519.pub" \
-    "${T}/project/ansible/group_vars/all/secrets.yml" "${T}/bin/terraform"
+  rm -f "${VENV_PATH}/bin/openstack" "${HOME}/.ssh/larcerto_ed25519.pub" "${T}/bin/terraform"
+  echo 'db_password: troque-esta-senha' >"${T}/project/ansible/group_vars/all/secrets.yml"
   export FAKE_CONTAINER_IDS="" FAKE_DOWNLOAD_FAIL=1
   run_lab install-app
   expect_rc 1 || return 1
   [[ "$(grep -c '^Falta:' "${T}/err")" -eq 5 ]] || fail "esperado 5 linhas Falta" || return 1
   [[ "$(grep '^Falta:' "${T}/err" | grep -c ' -> ')" -eq 5 ]] || fail "linha Falta sem comando" || return 1
-  ! grep -q '^projeto$' "${T}/log" || fail "projeto rodou" || return 1
+  ! grep -q '^project$' "${T}/log" || fail "project rodou" || return 1
 }
 
 test_install_example_secrets_is_missing() {
@@ -3008,6 +3111,61 @@ test_install_secrets_from_app_env() {
   expect_rc 0 || return 1
   grep -qxF 'db_password: senha-de-teste' "${secrets}" || fail "secrets.yml editado foi alterado" || return 1
   ! grep -q 'criado a partir' "${T}/out" || fail "copiou por cima de um secrets.yml editado" || return 1
+}
+
+test_install_secrets_generated() {
+  local secrets senha
+  # Sem secrets.yml e sem app/.env (depois de um clear-all): o prereqs sorteia a senha.
+  install_sandbox
+  secrets="${T}/project/ansible/group_vars/all/secrets.yml"
+  rm -f "${secrets}" "${T}/project/app/.env"
+  run_lab install-app
+  expect_rc 0 || return 1
+  [[ -f "${secrets}" ]] || fail "secrets.yml nao foi criado" || return 1
+  [[ "$(stat -c %a "${secrets}")" == 600 ]] || fail "secrets.yml sem modo 600" || return 1
+  senha="$(sed -n "s/^db_password: '\(.*\)'$/\1/p" "${secrets}")"
+  [[ -n "${senha}" && "${senha}" != troque-esta-senha ]] || fail "db_password vazio ou de exemplo" || return 1
+  grep -qxF 'secrets.yml criado com senha aleatoria' "${T}/out" || fail "sem o aviso da senha aleatoria" || return 1
+  ! grep -q 'Falta: senha do banco' "${T}/err" || fail "pediu a senha do banco" || return 1
+  # a senha nao aparece na saida nem no log dos comandos
+  if grep -qF -- "${senha}" "${T}/out" "${T}/err" "${T}/log"; then fail "a senha apareceu na saida" || return 1; fi
+}
+
+test_install_creates_lab_ssh_key() {
+  local antes depois
+  install_sandbox
+  echo 'chave pessoal' >"${HOME}/.ssh/id_ed25519"
+  echo 'pessoal.pub' >"${HOME}/.ssh/id_ed25519.pub"
+  antes="$(sha256sum "${HOME}/.ssh/id_ed25519" "${HOME}/.ssh/id_ed25519.pub")"
+  rm -f "${HOME}/.ssh/larcerto_ed25519" "${HOME}/.ssh/larcerto_ed25519.pub"
+  run_lab install-app
+  expect_rc 0 || return 1
+  [[ -s "${HOME}/.ssh/larcerto_ed25519" && -s "${HOME}/.ssh/larcerto_ed25519.pub" ]] || fail "par do lab nao foi criado" || return 1
+  [[ "$(stat -c %a "${HOME}/.ssh/larcerto_ed25519")" == 600 ]] || fail "privada sem modo 600" || return 1
+  grep -qxF 'chave SSH do lab criada: ~/.ssh/larcerto_ed25519' "${T}/out" || fail "sem o aviso da chave" || return 1
+  depois="$(sha256sum "${HOME}/.ssh/id_ed25519" "${HOME}/.ssh/id_ed25519.pub")"
+  [[ "${antes}" == "${depois}" ]] || fail "a chave pessoal mudou" || return 1
+  # com o par pronto, nada e recriado
+  antes="$(sha256sum "${HOME}/.ssh/larcerto_ed25519")"
+  : >"${T}/out"
+  run_lab install-app
+  expect_rc 0 || return 1
+  [[ "${antes}" == "$(sha256sum "${HOME}/.ssh/larcerto_ed25519")" ]] || fail "recriou a chave do lab" || return 1
+  ! grep -q 'chave SSH do lab criada' "${T}/out" || fail "avisou de uma chave que ja existia" || return 1
+}
+
+test_install_lab_ssh_private_only() {
+  local antes
+  install_sandbox
+  echo 'privada de teste' >"${HOME}/.ssh/larcerto_ed25519"
+  rm -f "${HOME}/.ssh/larcerto_ed25519.pub"
+  antes="$(sha256sum "${HOME}/.ssh/larcerto_ed25519")"
+  run_lab install-app
+  expect_rc 1 || return 1
+  [[ "${antes}" == "$(sha256sum "${HOME}/.ssh/larcerto_ed25519")" ]] || fail "sobrescreveu a privada" || return 1
+  grep -q '^Falta: chave SSH' "${T}/err" || fail "sem Falta: chave SSH" || return 1
+  grep -qF 'ssh-keygen -y -f ~/.ssh/larcerto_ed25519' "${T}/err" || fail "sem o comando que refaz o .pub" || return 1
+  [[ ! -e "${HOME}/.ssh/larcerto_ed25519.pub" ]] || fail "criou o .pub" || return 1
 }
 
 test_install_terraform_installs_verified() {
@@ -3054,7 +3212,7 @@ test_install_full_order_8_steps() {
   run_lab install-app
   expect_rc 0 || return 1
   local i=0 name want="" got
-  for name in prereqs start projeto terraform nuvem app dns-host checks; do
+  for name in prereqs start project terraform infra app dns-host checks; do
     i=$((i + 1))
     want+="==> [${i}/8] ${name}"$'\n'
   done
@@ -3076,13 +3234,13 @@ test_install_ansible_limits() {
   install_sandbox
   run_lab install-app
   expect_rc 0 || return 1
-  grep -q '^ansible-playbook site.yml --limit dns,ca cwd=ansible$' "${T}/log" || fail "nuvem sem --limit dns,ca" || return 1
+  grep -q '^ansible-playbook site.yml --limit dns,ca cwd=ansible$' "${T}/log" || fail "infra sem --limit dns,ca" || return 1
   grep -q '^ansible-playbook site.yml --limit db,web cwd=ansible$' "${T}/log" || fail "app sem --limit db,web" || return 1
 }
 
 test_install_step_failure_stops() {
   local pair step idx code
-  for pair in start:2 projeto:3 terraform:4 nuvem:5 app:6 dns-host:7 checks:8; do
+  for pair in start:2 project:3 terraform:4 infra:5 app:6 dns-host:7 checks:8; do
     step="${pair%%:*}"
     idx="${pair##*:}"
     install_sandbox
@@ -3114,17 +3272,17 @@ test_install_success_output() {
 
 test_install_from_runs_tail() {
   install_sandbox
-  run_lab install-app --from nuvem
+  run_lab install-app --from infra
   expect_rc 0 || return 1
   grep -q '^==> \[1/8\] prereqs' "${T}/out" || fail "prereqs nao rodou" || return 1
-  grep -q '^==> \[5/8\] nuvem' "${T}/out" || fail "nuvem nao rodou" || return 1
-  ! grep -q '^==> \[2/8\]' "${T}/out" || fail "start rodou com --from nuvem" || return 1
-  ! grep -q '^projeto$\|^terraform ' "${T}/log" || fail "etapa anterior rodou" || return 1
-  grep -q '^ansible-playbook site.yml --limit dns,ca' "${T}/log" || fail "nuvem nao chamou o ansible" || return 1
-  # As etapas depois de nuvem tambem rodam: app, dns-host e checks.
-  grep -q '^==> \[6/8\] app' "${T}/out" || fail "app nao rodou depois de nuvem" || return 1
-  grep -q '^==> \[7/8\] dns-host' "${T}/out" || fail "dns-host nao rodou depois de nuvem" || return 1
-  grep -q '^==> \[8/8\] checks' "${T}/out" || fail "checks nao rodou depois de nuvem" || return 1
+  grep -q '^==> \[5/8\] infra' "${T}/out" || fail "infra nao rodou" || return 1
+  ! grep -q '^==> \[2/8\]' "${T}/out" || fail "start rodou com --from infra" || return 1
+  ! grep -q '^project$\|^terraform ' "${T}/log" || fail "etapa anterior rodou" || return 1
+  grep -q '^ansible-playbook site.yml --limit dns,ca' "${T}/log" || fail "infra nao chamou o ansible" || return 1
+  # As etapas depois de infra tambem rodam: app, dns-host e checks.
+  grep -q '^==> \[6/8\] app' "${T}/out" || fail "app nao rodou depois de infra" || return 1
+  grep -q '^==> \[7/8\] dns-host' "${T}/out" || fail "dns-host nao rodou depois de infra" || return 1
+  grep -q '^==> \[8/8\] checks' "${T}/out" || fail "checks nao rodou depois de infra" || return 1
   grep -q '^ansible-playbook site.yml --limit db,web' "${T}/log" || fail "app nao chamou o ansible" || return 1
   grep -q '^checks$' "${T}/log" || fail "checks nao chamou o cloud-checks" || return 1
 }
@@ -3134,7 +3292,7 @@ test_install_from_unknown_exit_1() {
   run_lab install-app --from bogus
   expect_rc 1 || return 1
   local s
-  for s in prereqs start projeto terraform nuvem app dns-host checks; do
+  for s in prereqs start project terraform infra app dns-host checks; do
     grep -q "${s}" "${T}/err" || fail "nome valido ${s} nao listado" || return 1
   done
   ! grep -q '^==> ' "${T}/out" || fail "alguma etapa rodou" || return 1
@@ -3157,7 +3315,7 @@ test_start_app_order_no_rebuild() {
   got="$(grep -o '^==> \[[0-9]/5\] [a-z-]*' "${T}/out" | tr '\n' ' ')"
   [[ "${got}" == "==> [1/5] prereqs ==> [2/5] start ==> [3/5] vms ==> [4/5] dns-host ==> [5/5] checks " ]] \
     || fail "ordem do start-app: ${got}" || return 1
-  ! grep -q '^projeto$\|^terraform \|^ansible-playbook ' "${T}/log" || fail "start-app recriou a nuvem" || return 1
+  ! grep -q '^project$\|^terraform \|^ansible-playbook ' "${T}/log" || fail "start-app recriou a nuvem" || return 1
 }
 
 test_start_app_needs_previous_install() {
@@ -3226,7 +3384,7 @@ test_docs_requisitos_terraform() {
   local f="${PROJECT_DIR}/README.md" section term
   grep -q '^## Requisitos' "${f}" || fail "README sem a secao Requisitos" || return 1
   section="$(awk '/^## Requisitos/{f=1; next} /^## /{f=0} f' "${f}")"
-  for term in '>= 1.5' '~/.local/bin/terraform' 'install-app' 'openstack' 'id_ed25519' 'secrets.yml'; do
+  for term in '>= 1.5' '~/.local/bin/terraform' 'install-app' 'openstack' 'larcerto_ed25519' 'secrets.yml'; do
     grep -qF -- "${term}" <<<"${section}" || fail "Requisitos sem: ${term}" || return 1
   done
 }
@@ -3368,8 +3526,8 @@ test_cert_status_missing_file() {
   expect_rc 1 || return 1
   grep -qF 'Falta: ' "${T}/err" || fail "sem a linha Falta" || return 1
   grep -qF 'ca.crt' "${T}/err" || fail "nao diz qual arquivo falta" || return 1
-  grep -qF 'a CA nasce na etapa nuvem' "${T}/err" && grep -qF './larcerto.sh all' "${T}/err" || fail "sem o comando de correcao" || return 1
-  ! grep -qF 'install-app --from nuvem' "${T}/err" || fail "ainda manda install-app --from nuvem" || return 1
+  grep -qF 'a CA nasce na etapa infra' "${T}/err" && grep -qF './larcerto.sh all' "${T}/err" || fail "sem o comando de correcao" || return 1
+  ! grep -qF 'install-app --from infra' "${T}/err" || fail "ainda manda install-app --from infra" || return 1
 }
 
 test_cert_status_served_different() {
@@ -3575,7 +3733,7 @@ test_cert_trust_missing_ca() {
   rm -f "${FAKE_PKI}/ca.crt"
   run_lab cert trust
   expect_rc 1 || return 1
-  grep -qxF "Falta: ${FAKE_PKI}/ca.crt: a CA nasce na etapa nuvem. Termine o ./larcerto.sh all (ou install-app) e rode de novo." "${T}/err" \
+  grep -qxF "Falta: ${FAKE_PKI}/ca.crt: a CA nasce na etapa infra. Termine o ./larcerto.sh all (ou ./larcerto.sh install-app) e rode de novo." "${T}/err" \
     || fail "sem a mensagem da CA" || return 1
 }
 
@@ -3711,7 +3869,7 @@ test_vms_ssh_only_active_with_fip() {
   expect_rc 0 || return 1
   local got
   got="$(grep '^ssh ' "${T}/out" | tr '\n' '|')"
-  [[ "${got}" == "ssh -i ~/.ssh/id_ed25519 ubuntu@172.24.4.117   # dns|ssh -i ~/.ssh/id_ed25519 ubuntu@172.24.4.199   # web|" ]] \
+  [[ "${got}" == "ssh -i ~/.ssh/larcerto_ed25519 ubuntu@172.24.4.117   # dns|ssh -i ~/.ssh/larcerto_ed25519 ubuntu@172.24.4.199   # web|" ]] \
     || fail "linhas de ssh: ${got}" || return 1
 }
 
@@ -3720,7 +3878,7 @@ test_vms_needs_clouds_yaml() {
   rm -f "${T}/project/cloud/secrets/clouds.yaml"
   run_lab vms
   expect_rc 1 || return 1
-  grep -qF './cloud/projeto.sh' "${T}/err" || fail "sem apontar o bootstrap" || return 1
+  grep -qF './cloud/project.sh' "${T}/err" || fail "sem apontar o bootstrap" || return 1
   ! grep -q '^openstack ' "${T}/log" || fail "openstack chamado sem clouds.yaml" || return 1
 }
 
@@ -3892,7 +4050,7 @@ test_recreate_order_8_steps() {
   run_lab recreate-app --yes
   expect_rc 0 || return 1
   local i=0 name want="" got
-  for name in prereqs start destroy terraform nuvem app dns-host checks; do
+  for name in prereqs start destroy terraform infra app dns-host checks; do
     i=$((i + 1))
     want+="==> [${i}/8] ${name}"$'\n'
   done
@@ -3927,7 +4085,7 @@ test_recreate_success_output() {
 
 test_recreate_failure_stops() {
   local pair step idx fake code cont
-  for pair in start:2:start destroy:3:destroy terraform:4:apply nuvem:5:nuvem app:6:app dns-host:7:dns-host checks:8:checks; do
+  for pair in start:2:start destroy:3:destroy terraform:4:apply infra:5:infra app:6:app dns-host:7:dns-host checks:8:checks; do
     IFS=: read -r step idx fake <<<"${pair}"
     install_sandbox
     export FAKE_FAIL="${fake}" FAKE_RC=7
@@ -4092,7 +4250,7 @@ test_cert_cloud_without_ca_key() {
   rm -f "${FAKE_PKI}/ca.key"
   run_lab cert cloud
   expect_rc 1 || return 1
-  grep -qxF "Falta: ${FAKE_PKI}/ca.key: a CA nasce na etapa nuvem. Termine o ./larcerto.sh all (ou install-app) e rode de novo." "${T}/err" \
+  grep -qxF "Falta: ${FAKE_PKI}/ca.key: a CA nasce na etapa infra. Termine o ./larcerto.sh all (ou ./larcerto.sh install-app) e rode de novo." "${T}/err" \
     || fail "sem a mensagem exata do ca.key" || return 1
   if grep -q ansible-playbook "${T}/log"; then fail "chamou o ansible sem ca.key" || return 1; fi
 }
@@ -4313,7 +4471,7 @@ test_cloud_https_docs() {
   grep -qF 'https://cloud.larcerto.com.br' "${T}/out" || fail "help sem o endereco" || return 1
 }
 
-ALL_STEP_NAMES=(venv prep bootstrap-servers limpa-kolla prechecks deploy post-deploy prereqs start projeto terraform nuvem app dns-host checks cert-cloud deploy-https https-cloud)
+ALL_STEP_NAMES=(venv prereqs prep bootstrap-servers clean-kolla prechecks pull ready deploy post-deploy start project terraform infra app dns-host checks cert-cloud deploy-https https-cloud)
 
 all_sandbox() {
   install_sandbox
@@ -4338,6 +4496,9 @@ if [[ "\$1" == "\${FAKE_KOLLA_FAIL:-}" ]]; then
   echo "\${n}" >"\${count}"
   [[ "\${n}" -eq "\${FAKE_KOLLA_FAIL_NTH:-1}" ]] && exit 7
 fi
+# o bootstrap-servers de verdade grava o daemon.json do Kolla (o ready confere)
+[[ "\$1" == pull && -n "\${FAKE_RM_AFTER_PULL:-}" ]] && rm -f "\${FAKE_RM_AFTER_PULL}"
+[[ "\$1" == bootstrap-servers ]] && printf '{ "bridge": "none" }\\n' >"\${DOCKER_DAEMON_JSON}"
 exit 0
 EOF
   chmod +x "${T}/venv/bin/kolla-ansible"
@@ -4358,7 +4519,7 @@ EOF
 
 all_step_section() {
   awk -v step="$1" '
-    /^==> \[[0-9]+\/18\] / { on = ($3 == step); next }
+    /^==> \[[0-9]+\/20\] / { on = ($3 == step); next }
     on { print }
   ' "${T}/out"
 }
@@ -4370,9 +4531,9 @@ test_all_runs_18_steps_in_order() {
   local i=0 name want="" got
   for name in "${ALL_STEP_NAMES[@]}"; do
     i=$((i + 1))
-    want+="==> [${i}/18] ${name}"$'\n'
+    want+="==> [${i}/20] ${name}"$'\n'
   done
-  got="$(grep -oE '^==> \[[0-9]+/18\] [a-z-]+' "${T}/out")"
+  got="$(grep -oE '^==> \[[0-9]+/20\] [a-z-]+' "${T}/out")"
   [[ "${got}" == "${want%$'\n'}" ]] || fail "ordem das etapas diferente: ${got}" || return 1
   local pem last_deploy https
   pem="$(grep -n "install -D -m 600 .*haproxy/haproxy.pem" "${T}/log" | head -1 | cut -d: -f1)"
@@ -4389,7 +4550,7 @@ test_all_never_destroys() {
   expect_rc 0 || return 1
   local got
   got="$(grep '^kolla ' "${T}/log" | awk '{ print $2 }' | paste -sd' ')"
-  [[ "${got}" == "prechecks deploy post-deploy deploy" ]] || fail "acoes do Kolla: ${got}" || return 1
+  [[ "${got}" == "prechecks pull deploy post-deploy deploy" ]] || fail "acoes do Kolla: ${got}" || return 1
   if grep -qE '^kolla destroy|^terraform destroy' "${T}/log"; then
     fail "chamou destroy" || return 1
   fi
@@ -4417,12 +4578,12 @@ test_all_zorin_facts_each_kolla_step() {
   expect_rc 0 || return 1
   local n
   n="$(grep -c '^ansible .*-m setup' "${T}/log")"
-  [[ "${n}" -eq 4 ]] || fail "setup chamado ${n} vezes" || return 1
+  [[ "${n}" -eq 5 ]] || fail "setup chamado ${n} vezes" || return 1
   n="$(grep '^kolla ' "${T}/log" | grep -cE -- '-e @')"
-  [[ "${n}" -eq 4 ]] || fail "${n} etapas Kolla com -e @facts" || return 1
+  [[ "${n}" -eq 5 ]] || fail "${n} etapas Kolla com -e @facts" || return 1
   n="$(grep '^kolla ' "${T}/log" | grep -oE -- '-e @[^ ]+' | sort -u | wc -l)"
-  [[ "${n}" -eq 4 ]] || fail "esperado 4 arquivos de facts, obtido ${n}" || return 1
-  [[ "$(grep -c '^kolla-tmp 2$' "${T}/log")" -eq 4 ]] \
+  [[ "${n}" -eq 5 ]] || fail "esperado 4 arquivos de facts, obtido ${n}" || return 1
+  [[ "$(grep -c '^kolla-tmp 2$' "${T}/log")" -eq 5 ]] \
     || fail "temporarios de outra etapa durante o Kolla: $(grep '^kolla-tmp' "${T}/log" | paste -sd' ')" || return 1
   [[ -z "$(ls -A "${TMPDIR}")" ]] || fail "temporarios sobrando: $(ls -A "${TMPDIR}")" || return 1
 }
@@ -4454,13 +4615,13 @@ test_all_https_waits_for_vip() {
   export FAKE_VIP_DOWN=1 VIP_WAIT=0
   run_lab all --from https-cloud
   expect_rc 1 || return 1
-  grep -qx 'FALHOU na etapa 18/18 (https-cloud), codigo 1' "${T}/err" || fail "VIP fora: sem bloco de falha" || return 1
+  grep -qx 'FALHOU na etapa 20/20 (https-cloud), codigo 1' "${T}/err" || fail "VIP fora: sem bloco de falha" || return 1
   if grep -q '^checks https_cloud$' "${T}/log"; then fail "VIP fora: rodou o https_cloud" || return 1; fi
 }
 
 test_install_prereqs_no_failure_block() {
   install_sandbox
-  rm -f "${HOME}/.ssh/id_ed25519.pub"
+  rm -f "${HOME}/.ssh/larcerto_ed25519.pub"
   run_lab install-app
   expect_rc 1 || return 1
   if grep -qE '^FALHOU|^Para continuar' "${T}/err"; then fail "install-app: bloco nos prereqs" || return 1; fi
@@ -4488,7 +4649,7 @@ all_break_step() {
   case "$1" in
     venv) rm -f "${T}/venv/.larcerto-venv" "${T}/venv/bin/kolla-ansible"; export VENV_PYTHON="${T}/sem-python" ;;
     bootstrap-servers) : >"${DOCKER_DAEMON_JSON}"; export FAKE_KOLLA_FAIL=bootstrap-servers ;;
-    limpa-kolla) limpa_fakes; export FAKE_SCOPES="docker-orfao1.scope" FAKE_KOLLA_SCOPES="docker-orfao1.scope" FAKE_SCOPE_STOP_FAIL=1 ;;
+    clean-kolla) limpa_fakes; export FAKE_SCOPES="docker-orfao1.scope" FAKE_KOLLA_SCOPES="docker-orfao1.scope" FAKE_SCOPE_STOP_FAIL=1 ;;
     prep)
       fake ip 'echo "ip $*" >>"$FAKE_LOG"
 case "$*" in
@@ -4496,9 +4657,11 @@ case "$*" in
   "link add dummy0 type dummy") exit 7 ;;
 esac
 exit 0' ;;
-    prechecks|deploy|post-deploy) export FAKE_KOLLA_FAIL="$1" ;;
+    prechecks|pull|deploy|post-deploy) export FAKE_KOLLA_FAIL="$1" ;;
+    # o pull de verdade nao apaga nada: aqui so simula um passwords.yml que sumiu antes do up
+    ready) export FAKE_RM_AFTER_PULL="${T}/project/kolla-config/passwords.yml" ;;
     deploy-https) export FAKE_KOLLA_FAIL=deploy FAKE_KOLLA_FAIL_NTH=2 ;;
-    prereqs) rm -f "${HOME}/.ssh/id_ed25519.pub" ;;
+    prereqs) rm -f "${HOME}/.ssh/larcerto_ed25519.pub" ;;
     cert-cloud) rm -f "${FAKE_PKI}/ca.key" ;;
     *) export FAKE_FAIL="$1" FAKE_RC=7 ;;
   esac
@@ -4513,26 +4676,29 @@ test_all_step_failure_stops() {
     run_lab all
     want=7
     case "${name}" in
-      venv|prereqs|cert-cloud|limpa-kolla) want=1 ;;
+      venv|prereqs|ready|cert-cloud|clean-kolla) want=1 ;;
       start) want=123 ;;
     esac
     [[ "${RC}" -eq "${want}" ]] || fail "${name}: exit ${RC}, esperado ${want}" || return 1
-    grep -qx "FALHOU na etapa ${i}/18 (${name}), codigo ${want}" "${T}/err" || fail "${name}: bloco de falha" || return 1
+    grep -qx "FALHOU na etapa ${i}/20 (${name}), codigo ${want}" "${T}/err" || fail "${name}: bloco de falha" || return 1
     grep -qE '^Dica: .+' "${T}/err" || fail "${name}: sem dica" || return 1
-    expect_cont "./larcerto.sh all --from ${name}" || fail "${name}: linha de continuacao" || return 1
-    [[ "$(grep -cE '^==> \[[0-9]+/18\] ' "${T}/out")" -eq "${i}" ]] || fail "${name}: etapa depois da falha rodou" || return 1
+    # prechecks falhou: a dica volta ao clean-kolla (ver test_prechecks_hint_from_clean_kolla)
+    local de="${name}"
+    [[ "${name}" == prechecks ]] && de=clean-kolla
+    expect_cont "./larcerto.sh all --from ${de}" || fail "${name}: linha de continuacao" || return 1
+    [[ "$(grep -cE '^==> \[[0-9]+/20\] ' "${T}/out")" -eq "${i}" ]] || fail "${name}: etapa depois da falha rodou" || return 1
   done
 }
 
 test_all_from_runs_tail() {
   all_sandbox
-  run_lab all --from nuvem
+  run_lab all --from infra
   expect_rc 0 || return 1
   local got
-  got="$(grep -oE '^==> \[[0-9]+/18\] [a-z-]+' "${T}/out" | awk '{ print $2, $3 }' | paste -sd' ')"
-  [[ "${got}" == "[8/18] prereqs [12/18] nuvem [13/18] app [14/18] dns-host [15/18] checks [16/18] cert-cloud [17/18] deploy-https [18/18] https-cloud" ]] \
+  got="$(grep -oE '^==> \[[0-9]+/20\] [a-z-]+' "${T}/out" | awk '{ print $2, $3 }' | paste -sd' ')"
+  [[ "${got}" == "[14/20] infra [15/20] app [16/20] dns-host [17/20] checks [18/20] cert-cloud [19/20] deploy-https [20/20] https-cloud" ]] \
     || fail "etapas: ${got}" || return 1
-  if grep -qE '^projeto$|^terraform ' "${T}/log"; then fail "etapa anterior rodou" || return 1; fi
+  if grep -qE '^project$|^terraform ' "${T}/log"; then fail "etapa anterior rodou" || return 1; fi
   [[ "$(grep -c '^kolla ' "${T}/log")" -eq 1 ]] || fail "so o deploy-https deveria chamar o Kolla" || return 1
 }
 
@@ -4541,14 +4707,14 @@ test_all_from_unknown_exit_1() {
   run_lab all --from bogus
   expect_rc 1 || return 1
   grep -qxF "Etapa desconhecida: 'bogus'. Etapas validas: ${ALL_STEP_NAMES[*]}" "${T}/err" \
-    || fail "sem a lista das 18 etapas" || return 1
+    || fail "sem a lista das 20 etapas" || return 1
   if grep -q '^==> ' "${T}/out"; then fail "alguma etapa rodou" || return 1; fi
   [[ ! -s "${T}/log" ]] || fail "chamou algum comando: $(cat "${T}/log")" || return 1
 }
 
 test_all_rejects_args() {
   local args
-  for args in "foo" "--from" "--from nuvem extra"; do
+  for args in "foo" "--from" "--from infra extra"; do
     all_sandbox
     # shellcheck disable=SC2086
     run_lab all ${args}
@@ -4581,9 +4747,9 @@ test_all_docs() {
   for d in README.md docs/larcerto.sh.md; do
     grep -qF 'all --from' "${PROJECT_DIR}/${d}" || fail "${d} sem all --from" || return 1
     grep -qF 'bootstrap-servers' "${PROJECT_DIR}/${d}" || fail "${d} sem bootstrap-servers" || return 1
-    grep -qF 'limpa-kolla' "${PROJECT_DIR}/${d}" || fail "${d} sem limpa-kolla" || return 1
-    grep -qF 'venv prep bootstrap-servers limpa-kolla prechecks' "${PROJECT_DIR}/${d}" \
-      || fail "${d} sem as 18 etapas" || return 1
+    grep -qF 'clean-kolla' "${PROJECT_DIR}/${d}" || fail "${d} sem clean-kolla" || return 1
+    grep -qF 'venv prereqs prep bootstrap-servers clean-kolla prechecks' "${PROJECT_DIR}/${d}" \
+      || fail "${d} sem as 20 etapas" || return 1
   done
   grep -qF 'bootstrap-servers' "${PROJECT_DIR}/docs/kolla-ansible-quickstart.md" || fail "quickstart sem bootstrap-servers" || return 1
   for d in README.md docs/larcerto.sh.md docs/kolla-ansible-quickstart.md docs/nuvem-larcerto.md; do
@@ -4593,8 +4759,8 @@ test_all_docs() {
   done
   run_lab help
   grep -qF 'all --from' "${T}/out" || fail "help sem all --from" || return 1
-  grep -qF 'venv prep bootstrap-servers limpa-kolla prechecks' "${T}/out" || fail "help sem as 18 etapas" || return 1
-  grep -qE '^  limpa-kolla ' "${T}/out" || fail "help sem limpa-kolla" || return 1
+  grep -qF 'venv prereqs prep bootstrap-servers clean-kolla prechecks' "${T}/out" || fail "help sem as 20 etapas" || return 1
+  grep -qE '^  clean-kolla ' "${T}/out" || fail "help sem clean-kolla" || return 1
   grep -qF 'bootstrap-servers' "${T}/out" || fail "help sem bootstrap-servers" || return 1
 }
 
@@ -4611,7 +4777,7 @@ test_all_venv_missing_system_fails() {
   all_break_step venv
   run_lab all
   expect_rc 1 || return 1
-  grep -qx 'FALHOU na etapa 1/18 (venv), codigo 1' "${T}/err" || fail "sem bloco de falha do venv" || return 1
+  grep -qx 'FALHOU na etapa 1/20 (venv), codigo 1' "${T}/err" || fail "sem bloco de falha do venv" || return 1
   grep -q 'sudo apt install' "${T}/err" || fail "sem a linha do apt" || return 1
   if grep -qE '^sudo (apt|apt-get) |^apt' "${T}/log"; then fail "rodou o apt" || return 1; fi
 }
@@ -4653,18 +4819,59 @@ test_bootstrap_alias_notice() {
   grep -q '^kolla bootstrap-servers' "${T}/log" || fail "bootstrap-servers nao rodou" || return 1
 }
 
-test_from_bootstrap_alias() {
-  all_sandbox
-  run_lab all --from bootstrap
-  expect_rc 0 || return 1
-  grep -q '^AVISO: a etapa bootstrap agora se chama projeto' "${T}/err" || fail "all: sem aviso" || return 1
-  grep -q '^==> \[10/18\] projeto' "${T}/out" || fail "all: nao seguiu de projeto" || return 1
-  if grep -qE '^==> \[[0-9]+/18\] (venv|prep|deploy) ' "${T}/out"; then fail "all: rodou etapa anterior" || return 1; fi
+# post-deploy do Kolla como root: clouds.yaml/openrc 0600 de root; o lab devolve ao usuario so o que ele
+# nao le (chmod 000 simula no sandbox).
+own_config_sandbox() {
+  local k="${T}/project/kolla-config"
+  printf 'clouds:\n' >"${k}/clouds.yaml"
+  : >"${k}/admin-openrc.sh"
+  chmod 000 "${k}/clouds.yaml"
+}
+
+expect_own_config() {
+  local k="${T}/project/kolla-config"
+  chmod 600 "${k}/clouds.yaml"
+  grep -qxF "sudo chown $(id -u):$(id -g) ${k}/clouds.yaml" "${T}/log" || fail "nao devolveu o clouds.yaml" || return 1
+  grep -qF "clouds.yaml/openrc de root em ${k}: devolvendo ao usuario" "${T}/out" || fail "sem o aviso" || return 1
+  if grep -q '^sudo chown .*admin-openrc' "${T}/log"; then fail "mexeu no openrc legivel" || return 1; fi
+}
+
+test_kolla_post_deploy_owns_config() {
   install_sandbox
-  run_lab install-app --from bootstrap
+  own_config_sandbox
+  run_lab post-deploy
   expect_rc 0 || return 1
-  grep -q '^AVISO: a etapa bootstrap agora se chama projeto' "${T}/err" || fail "install-app: sem aviso" || return 1
-  grep -q '^==> \[3/8\] projeto' "${T}/out" || fail "install-app: nao seguiu de projeto" || return 1
+  expect_own_config || return 1
+  local kolla own
+  kolla="$(grep -nE '^sudo env .*kolla-ansible post-deploy ' "${T}/log" | head -1 | cut -d: -f1)"
+  own="$(grep -nF 'sudo chown ' "${T}/log" | head -1 | cut -d: -f1)"
+  [[ -n "${kolla}" && -n "${own}" && "${own}" -gt "${kolla}" ]] || fail "chown antes do post-deploy"
+}
+
+test_all_from_project_owns_config() {
+  all_sandbox
+  own_config_sandbox
+  run_lab all --from project
+  expect_rc 0 || return 1
+  expect_own_config
+}
+
+test_from_bootstrap_alias() {
+  # nomes antigos da etapa project: bootstrap (ate 28/11/2026) e projeto (ate 29/11/2026)
+  local velho
+  for velho in bootstrap projeto; do
+    all_sandbox
+    run_lab all --from "${velho}"
+    expect_rc 0 || return 1
+    grep -qxF "AVISO: a etapa ${velho} agora se chama project; seguindo de project" "${T}/err" || fail "all ${velho}: sem aviso" || return 1
+    grep -q "^==> \[12/20\] project\$" "${T}/out" || fail "all ${velho}: nao seguiu de project" || return 1
+    if grep -qE '^==> \[[0-9]+/20\] (venv|prep|deploy) ' "${T}/out"; then fail "all ${velho}: rodou etapa anterior" || return 1; fi
+    install_sandbox
+    run_lab install-app --from "${velho}"
+    expect_rc 0 || return 1
+    grep -qxF "AVISO: a etapa ${velho} agora se chama project; seguindo de project" "${T}/err" || fail "install-app ${velho}: sem aviso" || return 1
+    grep -q '^==> \[3/8\] project$' "${T}/out" || fail "install-app ${velho}: nao seguiu de project" || return 1
+  done
 }
 
 test_start_failure_suggests_limpa() {
@@ -4672,12 +4879,12 @@ test_start_failure_suggests_limpa() {
   export FAKE_FAIL=start FAKE_RC=7
   run_lab install-app
   grep -q '^FALHOU na etapa 2/8 (start)' "${T}/err" || fail "start nao falhou" || return 1
-  grep -qF './larcerto.sh limpa-kolla' "${T}/err" || fail "sem a sugestao do limpa-kolla" || return 1
+  grep -qF './larcerto.sh clean-kolla' "${T}/err" || fail "sem a sugestao do clean-kolla" || return 1
 }
 
-# ---------------------------------------------------------------- limpa-kolla
+# ---------------------------------------------------------------- clean-kolla
 
-# Docker, systemctl e systemd-cgls falsos para o limpa-kolla:
+# Docker, systemctl e systemd-cgls falsos para o clean-kolla:
 #   FAKE_KOLLA_CONTAINERS="id imagem nome;..."  containers com label kolla_version
 #   FAKE_MISSING_IMAGES="img ..."               imagens que o image inspect nao acha
 #   FAKE_KNOWN_IDS="id ..."                     docker ps -aq --no-trunc
@@ -4690,6 +4897,10 @@ case "$1" in
   info) exit 0 ;;
   ps)
     [[ "${FAKE_PS_FAIL:-0}" == 1 ]] && exit 1
+    if [[ "$*" == *"name=^nova_libvirt"* ]]; then
+      [[ -n "${FAKE_LIBVIRT_RUNNING:-}" ]] && echo "${FAKE_LIBVIRT_RUNNING}"
+      exit 0
+    fi
     if [[ "$*" == *"label=kolla_version"* ]]; then
       [[ -n "${FAKE_KOLLA_CONTAINERS:-}" ]] && tr ";" "\n" <<<"${FAKE_KOLLA_CONTAINERS}"
       exit 0
@@ -4712,6 +4923,8 @@ case "$1" in
   stop) [[ "$2" == docker-*.scope && "${FAKE_SCOPE_STOP_FAIL:-0}" == 1 ]] && exit 1; exit 0 ;;
 esac
 exit 0'
+  fake pgrep '[[ "${FAKE_LIBVIRT_PROC:-0}" == 1 ]]'
+  fake ss '[[ -n "${FAKE_SS:-}" ]] && echo "${FAKE_SS}"; exit 0'
   fake systemd-cgls '
 u="${@: -1}"
 echo "Unit ${u}:"
@@ -4722,7 +4935,7 @@ test_limpa_kolla_removes_imageless() {
   limpa_fakes
   export FAKE_KOLLA_CONTAINERS="aaa111 sha256:dead mariadb;bbb222 quay.io/kolla/rabbitmq:1 rabbitmq" \
     FAKE_MISSING_IMAGES="sha256:dead" FAKE_KNOWN_IDS="aaa111 bbb222" FAKE_ACTIVE_SCOPES="docker-aaa111.scope"
-  run_lab limpa-kolla
+  run_lab clean-kolla
   expect_rc 0 || return 1
   grep -qx 'apagado: mariadb (imagem ausente)' "${T}/out" || fail "sem a linha apagado" || return 1
   local stop rm_
@@ -4736,7 +4949,7 @@ test_limpa_kolla_stops_orphan_scopes() {
   limpa_fakes
   export FAKE_KNOWN_IDS="known1" FAKE_SCOPES="docker-orfao1.scope docker-known1.scope docker-outro.scope" \
     FAKE_KOLLA_SCOPES="docker-orfao1.scope docker-known1.scope"
-  run_lab limpa-kolla
+  run_lab clean-kolla
   expect_rc 0 || return 1
   grep -qx 'encerrado: docker-orfao1.scope (processo orfao do Kolla)' "${T}/out" || fail "sem a linha encerrado" || return 1
   grep -qx 'sudo systemctl stop docker-orfao1.scope' "${T}/log" || fail "nao parou o scope orfao como root" || return 1
@@ -4748,67 +4961,132 @@ test_limpa_kolla_keeps_healthy() {
   export FAKE_KOLLA_CONTAINERS="aaa111 quay.io/kolla/mariadb:1 mariadb" FAKE_KNOWN_IDS="aaa111" \
     FAKE_SCOPES="docker-aaa111.scope docker-web9.scope" FAKE_ACTIVE_SCOPES="docker-aaa111.scope" \
     FAKE_KOLLA_SCOPES="docker-aaa111.scope"
-  run_lab limpa-kolla
+  run_lab clean-kolla
   expect_rc 0 || return 1
-  grep -qx 'limpa-kolla: nada a limpar' "${T}/out" || fail "limpou algo saudavel" || return 1
+  grep -qx 'clean-kolla: nada a limpar' "${T}/out" || fail "limpou algo saudavel" || return 1
   if grep -qE '^docker (rm|volume)|systemctl stop' "${T}/log"; then fail "apagou ou parou algo: $(grep -E 'docker (rm|volume)|stop' "${T}/log")" || return 1; fi
 }
 
 test_limpa_kolla_docker_unreachable() {
   limpa_fakes
   export FAKE_PS_FAIL=1 FAKE_SCOPES="docker-aaa111.scope" FAKE_KOLLA_SCOPES="docker-aaa111.scope"
-  run_lab limpa-kolla
+  run_lab clean-kolla
   expect_rc 1 || return 1
   grep -q 'nada foi limpo' "${T}/err" || fail "sem o erro do Docker" || return 1
   if grep -q 'stop docker-' "${T}/log"; then fail "parou scope sem a lista do Docker" || return 1; fi
   limpa_fakes
   unset FAKE_PS_FAIL
   export FAKE_KOLLA_CONTAINERS="aaa111 quay.io/kolla/mariadb:1 mariadb" FAKE_KNOWN_IDS="aaa111" FAKE_INSPECT_ERR=1
-  run_lab limpa-kolla
+  run_lab clean-kolla
   expect_rc 1 || return 1
   if grep -q 'docker rm' "${T}/log"; then fail "apagou container com o Docker sem responder" || return 1; fi
 }
 
+# sockets de verdade (o -S do clean-kolla exige socket, nao arquivo comum)
+libvirt_socks() {
+  local f
+  for f in "$@"; do
+    rm -f "${LIBVIRT_RUN_DIR}/${f}"
+    "${REAL_PY}" -I -c 'import socket,sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "${LIBVIRT_RUN_DIR}/${f}"
+  done
+}
+
+test_clean_kolla_stale_libvirt_sockets() {
+  limpa_fakes
+  libvirt_socks libvirt-sock libvirt-sock-ro
+  : >"${LIBVIRT_RUN_DIR}/nao-e-socket"
+  run_lab clean-kolla
+  expect_rc 0 || return 1
+  grep -qxF "apagados: 2 socket(s) orfao(s) do libvirt em ${LIBVIRT_RUN_DIR} (o nova_libvirt parou e deixou)" "${T}/out" || fail "sem a linha dos sockets" || return 1
+  grep -qxF "sudo rm -f -- ${LIBVIRT_RUN_DIR}/libvirt-sock ${LIBVIRT_RUN_DIR}/libvirt-sock-ro" "${T}/log" || fail "nao apagou os sockets como root" || return 1
+  if grep -qF 'nao-e-socket' "${T}/log"; then fail "apagou arquivo que nao e socket" || return 1; fi
+}
+
+test_clean_kolla_libvirt_sockets_in_use() {
+  local caso
+  for caso in container unidade processo escuta; do
+    limpa_fakes
+    libvirt_socks libvirt-sock
+    case "${caso}" in
+      container) export FAKE_LIBVIRT_RUNNING=lv1 ;;
+      unidade) export FAKE_ACTIVE_SCOPES="virtqemud.socket" ;;
+      processo) export FAKE_LIBVIRT_PROC=1 ;;
+      escuta) export FAKE_SS="u_str LISTEN 0 4096 ${LIBVIRT_RUN_DIR}/libvirt-sock 1234 * 0" ;;
+    esac
+    run_lab clean-kolla
+    unset FAKE_LIBVIRT_RUNNING FAKE_ACTIVE_SCOPES FAKE_LIBVIRT_PROC FAKE_SS
+    expect_rc 0 || return 1
+    if grep -qF 'rm -f' "${T}/log"; then fail "${caso}: apagou socket em uso" || return 1; fi
+    grep -qx 'clean-kolla: nada a limpar' "${T}/out" || fail "${caso}: deveria nao limpar nada" || return 1
+  done
+}
+
 test_limpa_kolla_nothing() {
   limpa_fakes
-  run_lab limpa-kolla
+  run_lab clean-kolla
   expect_rc 0 || return 1
-  grep -qx 'limpa-kolla: nada a limpar' "${T}/out" || fail "sem nada a limpar" || return 1
-  run_lab limpa-kolla extra
+  grep -qx 'clean-kolla: nada a limpar' "${T}/out" || fail "sem nada a limpar" || return 1
+  run_lab clean-kolla extra
   expect_rc 1 || return 1
 }
 
 # ---------------------------------------------------------------- clear-all
 
-CLEAR_STEPS_ALL=(start destroy-app dns-host ext-net kolla app-local files trust cabo)
+CLEAR_STEPS_ALL=(start destroy-app dns-host ext-net kolla images app-local files config trust network tools wired)
 CLEAR_GERADOS=(terraform/terraform.tfstate terraform/terraform.tfstate.backup ansible/inventory/hosts.ini
   cloud/secrets/clouds.yaml cloud/secrets/devops1.password kolla-config/clouds.yaml
   kolla-config/admin-openrc.sh kolla-config/public-openrc-system.sh ansible/files/pki/ca.key
   ansible/files/pki/cloud.crt ansible/files/pki/backup-20261101-000000/ca.key)
-CLEAR_MANTIDOS=(kolla-config/passwords.yml kolla-config/globals.yml app/.env
-  ansible/group_vars/all/secrets.yml terraform/.terraform/providers/x)
+# Configuracao gerada que o clear-all apaga (a etapa config)
+CLEAR_CONFIG=(kolla-config/passwords.yml ansible/group_vars/all/secrets.yml app/.env)
+# Fica: globals.yml e os *.example (a chave pessoal em ~/.ssh e conferida a parte, com o HOME do sandbox)
+CLEAR_MANTIDOS=(kolla-config/globals.yml ansible/group_vars/all/secrets.yml.example app/.env.example)
+CLEAR_COLECOES_T=(ansible.netcommon ansible.posix ansible.utils community.crypto community.general
+  community.docker containers.podman openstack.kolla)
+CLEAR_IMAGENS_T="quay.io/openstack.kolla/nova-compute:master
+quay.io/openstack.kolla/keystone:master
+alpine:3.20
+nginx:latest
+larcerto-web:latest"
 
 # clear_sandbox: o mundo antes de um clear-all completo: containers do Kolla e da app local,
-# tfstate, todos os arquivos gerados e de configuracao, a CA num perfil do Firefox.
+# tfstate, todos os arquivos gerados e de configuracao, a CA num perfil do Firefox, as imagens,
+# o venv, as colecoes, o Terraform, as interfaces dummy e a chave do lab.
 clear_sandbox() {
   install_sandbox
-  local p
+  local p col d="${HOME}/.ansible/collections/ansible_collections"
+  # tudo o que o clear apaga com rm -rf tem de estar dentro do sandbox
+  [[ "${HOME}" == "${T}"/* && "${VENV_PATH}" == "${T}"/* ]] || { echo "HOME/VENV_PATH fora do sandbox" >&2; return 1; }
   export FAKE_APP_IDS="app1 app2"
-  unset FAKE_DOCKER_RM_FAIL FAKE_KOLLA_RC FAKE_NO_BREX FAKE_IPV4 FAKE_IPTABLES_S_FAIL
+  unset FAKE_DOCKER_RM_FAIL FAKE_KOLLA_RC FAKE_NO_BREX FAKE_IPV4 FAKE_IPTABLES_S_FAIL FAKE_KOLLA_IMAGE_RM_FAIL
   mkdir -p "${T}/project/ansible/files/pki/backup-20261101-000000" "${T}/project/terraform/.terraform/providers" \
-    "${T}/project/app" "${HOME}/.mozilla/firefox/abc.default" "${HOME}/.pki/nssdb"
+    "${T}/project/app" "${HOME}/.mozilla/firefox/abc.default" "${HOME}/.pki/nssdb" "${HOME}/.local/bin" "${T}/ifs"
   for p in "${CLEAR_GERADOS[@]}"; do
     [[ -f "${T}/project/${p}" ]] || echo "gerado ${p}" >"${T}/project/${p}"
   done
   : >"${T}/project/ansible/files/pki/.gitkeep"
   echo 'keystone_admin_password: x' >"${T}/project/kolla-config/passwords.yml"
   echo 'DB_PASSWORD=local' >"${T}/project/app/.env"
+  echo 'DB_PASSWORD=exemplo' >"${T}/project/app/.env.example"
+  echo 'db_password: troque-esta-senha' >"${T}/project/ansible/group_vars/all/secrets.yml.example"
   echo 'provider' >"${T}/project/terraform/.terraform/providers/x"
+  echo 'chave pessoal' >"${HOME}/.ssh/id_ed25519"
+  echo 'chave pessoal pub' >"${HOME}/.ssh/id_ed25519.pub"
+  echo 'terraform' >"${HOME}/.local/bin/terraform"
+  echo 'outro programa' >"${HOME}/.local/bin/outro"
+  for col in "${CLEAR_COLECOES_T[@]}" outro.colecao; do
+    mkdir -p "${d}/${col%%.*}/${col#*.}"
+    : >"${d}/${col%%.*}/${col#*.}/galaxy.yml"
+    mkdir -p "${d}/${col}-1.0.0.info"
+  done
+  : >"${T}/venv/.larcerto-venv"
   : >"${HOME}/.mozilla/firefox/abc.default/cert9.db"
   echo 'CA' >"${HOME}/.mozilla/firefox/abc.default/larcerto-ca.pem"
   : >"${HOME}/.pki/nssdb/cert9.db"
+  printf '%s\n' "${CLEAR_IMAGENS_T}" >"${T}/images"
   cert_fake_certutil
-  # docker com filtros: kolla_version -> FAKE_CONTAINER_IDS, projeto larcerto -> FAKE_APP_IDS
+  # docker com filtros: kolla_version -> FAKE_CONTAINER_IDS, projeto larcerto -> FAKE_APP_IDS;
+  # imagens com estado em $T/images (repositorio:tag, uma por linha)
   fake docker '
 echo "docker $*" >>"$FAKE_LOG"
 case "$1" in
@@ -4820,24 +5098,50 @@ case "$1" in
       *) [[ -n "${FAKE_DOCKER_NAMES:-}" ]] && printf "%s\n" ${FAKE_DOCKER_NAMES} ;;
     esac
     exit 0 ;;
-  volume|image) [[ -n "${FAKE_DOCKER_RM_FAIL:-}" ]] && exit 1; exit 0 ;;
+  volume) [[ -n "${FAKE_DOCKER_RM_FAIL:-}" ]] && exit 1; exit 0 ;;
+  image)
+    imgs="'"${T}"'/images"
+    if [[ "$2" == ls ]]; then cat "$imgs" 2>/dev/null; exit 0; fi
+    if [[ "$2" == rm && "$3" == quay.io/openstack.kolla/* ]]; then
+      [[ -n "${FAKE_KOLLA_IMAGE_RM_FAIL:-}" ]] && exit 1
+      grep -vxF -- "$3" "$imgs" >"$imgs.tmp"; mv "$imgs.tmp" "$imgs"; exit 0
+    fi
+    [[ -n "${FAKE_DOCKER_RM_FAIL:-}" ]] && exit 1; exit 0 ;;
 esac
 exit 0'
+  # dummy0 e dummy1 com tipo em $T/ifs/<if> (dummy ou outro); o resto vai para o ip do sandbox
+  mv "${T}/bin/ip" "${T}/bin/ip-base"
+  fake ip '
+ifs="'"${T}"'/ifs"
+case "$*" in
+  "link show dummy0"|"link show dummy1") echo "ip $*" >>"$FAKE_LOG"; [[ -e "${ifs}/$3" ]]; exit ;;
+  "-d link show dummy0"|"-d link show dummy1") echo "ip $*" >>"$FAKE_LOG"
+    [[ -e "${ifs}/$4" ]] || exit 1
+    printf "7: %s: <BROADCAST,NOARP,UP,LOWER_UP> mtu 1500\n    link/ether 66:9a:4a:ee:70:bc brd ff:ff:ff:ff:ff:ff promiscuity 0\n    %s addrgenmode eui64\n" "$4" "$(cat "${ifs}/$4")"
+    exit 0 ;;
+  "link del dummy0"|"link del dummy1") echo "ip $*" >>"$FAKE_LOG"; rm -f "${ifs}/$3"; exit 0 ;;
+esac
+exec "'"${T}"'/bin/ip-base" "$@"'
+  echo dummy >"${T}/ifs/dummy0"
+  echo dummy >"${T}/ifs/dummy1"
+  mkdir -p "${HOME}/.ssh"
+  echo 'chave do lab' >"${HOME}/.ssh/larcerto_ed25519"
+  echo 'chave do lab pub' >"${HOME}/.ssh/larcerto_ed25519.pub"
 }
 
 # Linhas da saida da etapa <n> (do cabecalho dela ao proximo cabecalho de etapa).
 clear_secao() {
-  awk -v n="$1" '/^==> \[[0-9]+\/9\] /{ dentro = ($0 ~ "^==> \\[" n "/9\\] ") } dentro' "${T}/out"
+  awk -v n="$1" '/^==> \[[0-9]+\/13\] /{ dentro = ($0 ~ "^==> \\[" n "/13\\] ") } dentro' "${T}/out"
 }
 
 clear_headers_ok() {
   local i=0 name want="" got
   for name in "${CLEAR_STEPS_ALL[@]}"; do
     i=$((i + 1))
-    want+="==> [${i}/9] ${name}"$'\n'
+    want+="==> [${i}/13] ${name}"$'\n'
   done
   # sem terminal, o primeiro cabecalho sai na linha da pergunta (o Enter nao e ecoado)
-  got="$(grep -oE '(^|cancelar: )==> \[[0-9]/9\] [a-z-]*' "${T}/out" | sed 's/^cancelar: //')"
+  got="$(grep -oE '(^|cancelar: )==> \[[0-9]+/13\] [a-z-]*' "${T}/out" | sed 's/^cancelar: //')"
   [[ "${got}" == "${want%$'\n'}" ]] || fail "ordem das etapas diferente: ${got}"
 }
 
@@ -4845,9 +5149,15 @@ test_clear_all_confirm_lists_and_asks() {
   clear_sandbox
   run_lab clear-all <<<"nao"
   local s
-  for s in terraform.tfstate ansible/files/pki passwords.yml app/.env 'Digite yes para apagar tudo, ou qualquer outra coisa para cancelar'; do
+  for s in terraform.tfstate ansible/files/pki 'imagens do Kolla' venv 'colecoes do Ansible' Terraform \
+    passwords.yml secrets.yml app/.env larcerto_ed25519 dummy \
+    'Digite yes para apagar tudo, ou qualquer outra coisa para cancelar'; do
     grep -qF -- "${s}" "${T}/out" || fail "a pergunta nao mostra ${s}" || return 1
   done
+  # a linha Ficam: so tem o que fica de verdade
+  s="$(grep '^Ficam:' "${T}/out")"
+  [[ "${s}" == 'Ficam: os arquivos do repositorio, os pacotes do sistema e a sua chave SSH pessoal.' ]] \
+    || fail "linha Ficam: ${s}" || return 1
 }
 
 test_clear_all_wrong_word_cancels() {
@@ -4876,13 +5186,13 @@ test_clear_all_rejects_args() {
     # shellcheck disable=SC2086
     run_lab clear-all ${args}
     expect_rc 1 || return 1
-    grep -qxF 'Uso: ./larcerto.sh clear-all [--yes]' "${T}/err" || fail "${args}: sem Uso" || return 1
+    grep -qxF 'Uso: ./larcerto.sh clear-all [--yes] [--keep-images]' "${T}/err" || fail "${args}: sem Uso" || return 1
     if grep -q '^==> ' "${T}/out"; then fail "${args}: alguma etapa rodou" || return 1; fi
     [[ ! -s "${T}/log" ]] || fail "${args}: chamou algum comando" || return 1
   done
 }
 
-test_clear_all_order_9_steps() {
+test_clear_all_order_13_steps() {
   clear_sandbox
   run_lab clear-all <<<"yes"
   expect_rc 0 || return 1
@@ -4983,7 +5293,8 @@ test_clear_all_kolla_destroy_args() {
   got="$(grep '^kolla ' "${T}/log")"
   [[ "${got}" == "${want}" ]] || fail "linha do kolla: ${got}" || return 1
   grep -E '^sudo env .*kolla-ansible destroy ' "${T}/log" | grep -q . || fail "destroy sem sudo env" || return 1
-  if grep -q -- '--include-images' "${T}/log"; then fail "apagou as imagens" || return 1; fi
+  # as imagens saem pela etapa images (docker image rm), nao pelo --include-images do kolla-ansible
+  if grep -q -- '--include-images' "${T}/log"; then fail "usou --include-images" || return 1; fi
 }
 
 test_no_kolla_destroy_outside_clear_all() {
@@ -5024,12 +5335,153 @@ test_clear_all_deletes_generated_files() {
 
 test_clear_all_keeps_configuration() {
   clear_sandbox
-  local antes depois
-  antes="$(cd "${T}/project" && sha256sum "${CLEAR_MANTIDOS[@]}")"
+  local antes depois lista=("${CLEAR_MANTIDOS[@]}" "${HOME}/.ssh/id_ed25519" "${HOME}/.ssh/id_ed25519.pub")
+  antes="$(cd "${T}/project" && sha256sum "${lista[@]}")"
   run_lab clear-all --yes
   expect_rc 0 || return 1
-  depois="$(cd "${T}/project" && sha256sum "${CLEAR_MANTIDOS[@]}" 2>&1)"
+  depois="$(cd "${T}/project" && sha256sum "${lista[@]}" 2>&1)"
   [[ "${antes}" == "${depois}" ]] || fail "configuracao mudou: ${depois}"
+}
+
+test_clear_all_removes_kolla_images() {
+  clear_sandbox
+  run_lab clear-all --yes
+  expect_rc 0 || return 1
+  grep -qxF 'docker image rm quay.io/openstack.kolla/nova-compute:master' "${T}/log" || fail "nao removeu o nova-compute" || return 1
+  grep -qxF 'docker image rm quay.io/openstack.kolla/keystone:master' "${T}/log" || fail "nao removeu o keystone" || return 1
+  if grep -qE '^docker image rm (alpine|nginx)' "${T}/log"; then fail "removeu imagem que nao e do Kolla" || return 1; fi
+  grep -qxF 'alpine:3.20' "${T}/images" && grep -qxF 'nginx:latest' "${T}/images" || fail "alpine ou nginx sumiram" || return 1
+  if grep -q '^quay.io/openstack.kolla/' "${T}/images"; then fail "sobrou imagem do Kolla" || return 1; fi
+  # uma imagem que nao sai: a etapa falha com o nome dela e as proximas nao rodam
+  clear_sandbox
+  export FAKE_KOLLA_IMAGE_RM_FAIL=1
+  run_lab clear-all --yes
+  expect_rc 1 || return 1
+  grep -qxF 'FALHOU na etapa 6/13 (images), codigo 1' "${T}/err" || fail "sem o bloco de falha das imagens" || return 1
+  [[ -f "${T}/project/kolla-config/passwords.yml" ]] || fail "config apagada apos falha das imagens" || return 1
+}
+
+test_clear_all_deletes_config() {
+  clear_sandbox
+  run_lab clear-all --yes
+  expect_rc 0 || return 1
+  local p
+  for p in "${CLEAR_CONFIG[@]}"; do
+    [[ ! -e "${T}/project/${p}" ]] || fail "sobrou ${p}" || return 1
+  done
+  [[ ! -e "${HOME}/.ssh/larcerto_ed25519" && ! -e "${HOME}/.ssh/larcerto_ed25519.pub" ]] || fail "sobrou a chave do lab" || return 1
+  [[ -f "${HOME}/.ssh/id_ed25519" && -f "${HOME}/.ssh/id_ed25519.pub" ]] || fail "apagou a chave pessoal" || return 1
+  [[ -f "${T}/project/kolla-config/globals.yml" ]] || fail "apagou o globals.yml" || return 1
+}
+
+test_clear_all_removes_dummies() {
+  clear_sandbox
+  write_globals 'network_interface: "dummy1"' 'neutron_external_interface: "dummy0"' 'kolla_internal_vip_address: "192.168.1.250"'
+  run_lab clear-all --yes
+  expect_rc 0 || return 1
+  grep -qxF 'ip link del dummy1' "${T}/log" || fail "nao apagou a dummy1" || return 1
+  grep -qxF 'ip link del dummy0' "${T}/log" || fail "nao apagou a dummy0" || return 1
+  # a dummy1 era a network_interface: o cabo nao reclama que ela sumiu
+  clear_secao 13 | grep -q '^pulado: ' || fail "cabo sem pulado: depois de apagar a dummy1" || return 1
+  # sem elas (e sem containers, como depois de um clear)
+  export FAKE_CONTAINER_IDS="" FAKE_APP_IDS=""
+  : >"${T}/log"
+  run_lab clear-all --yes
+  expect_rc 0 || return 1
+  clear_secao 11 | grep -qxF 'pulado: dummy1 nao existe' || fail "sem pulado: dummy1 nao existe" || return 1
+  clear_secao 11 | grep -qxF 'pulado: dummy0 nao existe' || fail "sem pulado: dummy0 nao existe" || return 1
+  if grep -q '^ip link del' "${T}/log"; then fail "apagou interface que nao existe" || return 1; fi
+  # mesmo nome, outro tipo: fica
+  clear_sandbox
+  write_globals 'network_interface: "dummy1"' 'neutron_external_interface: "dummy0"' 'kolla_internal_vip_address: "192.168.1.250"'
+  echo veth >"${T}/ifs/dummy1"
+  run_lab clear-all --yes
+  if grep -q '^ip link del dummy1' "${T}/log"; then fail "apagou uma interface que nao e dummy" || return 1; fi
+  grep -qxF 'ip link del dummy0' "${T}/log" || fail "nao apagou a dummy0 (dummy)" || return 1
+}
+
+test_clear_all_removes_tools() {
+  clear_sandbox
+  local d="${HOME}/.ansible/collections/ansible_collections" col
+  run_lab clear-all --yes
+  expect_rc 0 || return 1
+  [[ ! -e "${VENV_PATH}" ]] || fail "sobrou o venv" || return 1
+  [[ ! -e "${HOME}/.local/bin/terraform" ]] || fail "sobrou o terraform" || return 1
+  [[ -f "${HOME}/.local/bin/outro" ]] || fail "apagou outro programa de ~/.local/bin" || return 1
+  [[ ! -e "${T}/project/terraform/.terraform" ]] || fail "sobrou terraform/.terraform" || return 1
+  for col in "${CLEAR_COLECOES_T[@]}"; do
+    [[ ! -e "${d}/${col%%.*}/${col#*.}" ]] || fail "sobrou a colecao ${col}" || return 1
+    compgen -G "${d}/${col}-*.info" >/dev/null && { fail "sobrou o .info de ${col}" || return 1; }
+  done
+  [[ -f "${d}/outro/colecao/galaxy.yml" && -d "${d}/outro.colecao-1.0.0.info" ]] || fail "apagou a colecao que nao e do Kolla" || return 1
+}
+
+# __pycache__ de root nas colecoes (o kolla-ansible roda como root): o rm comum falha e o clear repete como root.
+test_clear_all_tools_root_owned() {
+  clear_sandbox
+  local d="${HOME}/.ansible/collections/ansible_collections" preso
+  preso="${d}/ansible/utils/plugins/filter/__pycache__"
+  mkdir -p "${preso}"
+  : >"${preso}/ipv6.cpython-314.pyc"
+  chmod 555 "${preso}"
+  run_lab clear-all --yes
+  chmod -R u+w "${d}" 2>/dev/null || true
+  expect_rc 0 || return 1
+  grep -qxF "sudo rm -rf -- ${d}/ansible/utils" "${T}/log" || fail "nao repetiu o rm como root" || return 1
+  grep -qF "sem permissao em ${d}/ansible/utils: apagando como root" "${T}/out" || fail "sem o aviso do rm como root" || return 1
+  if grep -q "sudo rm -rf -- ${d}/community/general" "${T}/log"; then fail "usou root onde o rm comum bastava" || return 1; fi
+}
+
+test_kolla_no_root_bytecode() {
+  install_sandbox
+  run_lab prechecks
+  grep -E '^sudo env .*kolla-ansible prechecks ' "${T}/log" | grep -qF 'PYTHONDONTWRITEBYTECODE=1' || fail "kolla-ansible como root sem PYTHONDONTWRITEBYTECODE=1"
+}
+
+test_clear_all_keep_images_flag() {
+  clear_sandbox
+  run_lab clear-all --yes --keep-images
+  expect_rc 0 || return 1
+  clear_secao 6 | grep -qxF 'pulado: --keep-images' || fail "imagens sem pulado" || return 1
+  clear_secao 12 | grep -qxF 'pulado: --keep-images' || fail "ferramentas sem pulado" || return 1
+  grep -qxF 'docker image rm larcerto-web larcerto-tests' "${T}/log" || fail "a app local tambem devia sair" || return 1
+  if grep -q '^docker image rm quay' "${T}/log"; then fail "removeu imagem do Kolla" || return 1; fi
+  [[ -d "${VENV_PATH}" && -e "${HOME}/.local/bin/terraform" ]] || fail "apagou venv ou terraform" || return 1
+  # sem --yes, em qualquer ordem
+  clear_sandbox
+  run_lab clear-all --keep-images <<<"yes"
+  expect_rc 0 || return 1
+  [[ -d "${VENV_PATH}" ]] || fail "sem --yes: apagou o venv" || return 1
+  clear_sandbox
+  run_lab clear-all --keep-images --yes
+  expect_rc 0 || return 1
+  [[ -d "${VENV_PATH}" ]] || fail "flags invertidas: apagou o venv" || return 1
+  # argumento desconhecido
+  clear_sandbox
+  : >"${T}/log"
+  run_lab clear-all --yes --keep-image
+  expect_rc 1 || return 1
+  grep -qxF 'Uso: ./larcerto.sh clear-all [--yes] [--keep-images]' "${T}/err" || fail "sem o Uso" || return 1
+  [[ ! -s "${T}/log" ]] || fail "chamou algum comando" || return 1
+}
+
+test_clear_all_config_not_after_failure() {
+  local caso
+  for caso in kolla destroy-app; do
+    clear_sandbox
+    case "${caso}" in
+      kolla) export FAKE_KOLLA_RC=5 ;;
+      destroy-app) export FAKE_FAIL=destroy ;;
+    esac
+    run_lab clear-all --yes
+    [[ "${RC}" -ne 0 ]] || fail "${caso}: o clear devia falhar" || return 1
+    local p
+    for p in "${CLEAR_CONFIG[@]}"; do
+      [[ -f "${T}/project/${p}" ]] || fail "${caso}: apagou ${p} apos a falha" || return 1
+    done
+    [[ -f "${HOME}/.ssh/larcerto_ed25519" ]] || fail "${caso}: apagou a chave do lab apos a falha" || return 1
+    if grep -q '^==> \[9/13\]' "${T}/out"; then fail "${caso}: a etapa config rodou" || return 1; fi
+  done
 }
 
 test_clear_all_untrusts_browser() {
@@ -5053,7 +5505,7 @@ test_clear_all_trust_without_certutil() {
   export PATH="${T}/bin:${T}/semcert"
   run_lab clear-all --yes
   expect_rc 0 || return 1
-  clear_secao 8 | grep -qxF 'pulado: certutil ausente' || fail "sem pulado: certutil ausente"
+  clear_secao 10 | grep -qxF 'pulado: certutil ausente' || fail "sem pulado: certutil ausente"
 }
 
 test_clear_all_cabo_fix_wired() {
@@ -5061,37 +5513,57 @@ test_clear_all_cabo_fix_wired() {
   rm -f "${T}/project/terraform/terraform.tfstate"
   run_lab clear-all --yes
   expect_rc 0 || return 1
-  clear_secao 9 | grep -qxF 'Cabo OK' || fail "cabo sem Cabo OK" || return 1
+  clear_secao 13 | grep -qxF 'Cabo OK' || fail "cabo sem Cabo OK" || return 1
   clear_sandbox
   rm -f "${T}/project/terraform/terraform.tfstate"
   export FAKE_IPV4=0
   run_lab clear-all --yes
   expect_rc 1 || return 1
-  grep -qxF 'FALHOU na etapa 9/9 (cabo), codigo 1' "${T}/err" || fail "sem o bloco de falha do cabo"
+  grep -qxF 'FALHOU na etapa 13/13 (wired), codigo 1' "${T}/err" || fail "sem o bloco de falha do cabo"
 }
 
 test_clear_all_step_failure_stops() {
   local caso n step rc k
-  for caso in start:1:1 destroy-app:2:7 ext-net:4:1 kolla:5:5 cabo:9:1; do
+  for caso in destroy-app:2:7 ext-net:4:1 kolla:5:5 wired:13:1; do
     IFS=: read -r step n rc <<<"${caso}"
     clear_sandbox
     case "${step}" in
-      start) export FAKE_VIP_DOWN=1 VIP_WAIT=0 ;;
       destroy-app) export FAKE_FAIL=destroy ;;
       ext-net) export FAKE_IPTABLES_S_FAIL=1 ;;
       kolla) export FAKE_KOLLA_RC=5 ;;
-      cabo) rm -f "${T}/project/terraform/terraform.tfstate"; export FAKE_IPV4=0 ;;
+      wired) rm -f "${T}/project/terraform/terraform.tfstate"; export FAKE_IPV4=0 ;;
     esac
     run_lab clear-all --yes
     expect_rc "${rc}" || return 1
-    grep -qxF "FALHOU na etapa ${n}/9 (${step}), codigo ${rc}" "${T}/err" || fail "${step}: sem FALHOU" || return 1
+    grep -qxF "FALHOU na etapa ${n}/13 (${step}), codigo ${rc}" "${T}/err" || fail "${step}: sem FALHOU" || return 1
     grep -qE '^Dica: .+' "${T}/err" || fail "${step}: sem Dica" || return 1
     expect_cont "./larcerto.sh clear-all --yes" || fail "${step}: sem Para continuar" || return 1
-    for ((k = n + 1; k <= 9; k++)); do
-      if grep -q "^==> \[${k}/9\]" "${T}/out"; then fail "${step}: rodou a etapa ${k} depois da falha" || return 1; fi
+    for ((k = n + 1; k <= 13; k++)); do
+      if grep -q "^==> \[${k}/13\]" "${T}/out"; then fail "${step}: rodou a etapa ${k} depois da falha" || return 1; fi
     done
     if grep -q '^Tudo apagado' "${T}/out"; then fail "${step}: disse Tudo apagado" || return 1; fi
   done
+}
+
+# Kolla quebrado (sem VIP, a API nao responde): o start avisa, o destroy-app pula e o resto apaga tudo.
+test_clear_all_continues_without_api() {
+  clear_sandbox
+  export FAKE_VIP_DOWN=1 VIP_WAIT=0
+  run_lab clear-all --yes
+  expect_rc 0 || return 1
+  grep -qF 'AVISO: a nuvem nao subiu' "${T}/err" || fail "start sem o aviso" || return 1
+  grep -qxF 'pulado: a nuvem nao subiu na etapa start (sem a API, o terraform destroy nao roda); as VMs saem na etapa kolla' "${T}/out" || fail "destroy-app nao pulou" || return 1
+  if grep -q 'terraform destroy' "${T}/log"; then fail "rodou o terraform destroy sem a API" || return 1; fi
+  grep -qE '^kolla destroy ' "${T}/log" || fail "nao rodou o kolla destroy" || return 1
+  grep -q '^==> \[13/13\] wired' "${T}/out" || fail "nao chegou ao fim" || return 1
+  grep -q '^Tudo apagado' "${T}/out" || fail "sem Tudo apagado" || return 1
+  if grep -q '^FALHOU' "${T}/err"; then fail "bloco FALHOU com a nuvem sem subir" || return 1; fi
+  if ls "${TMPDIR:-/tmp}"/larcerto-clear-sem-api.* >/dev/null 2>&1; then fail "a marca CLEAR_SEM_API ficou" || return 1; fi
+  # com a nuvem no ar, o destroy-app roda (a marca nao vaza de uma rodada para outra)
+  clear_sandbox
+  run_lab clear-all --yes
+  expect_rc 0 || return 1
+  grep -q 'terraform destroy' "${T}/log" || fail "segunda rodada pulou o destroy-app"
 }
 
 test_clear_all_kolla_hint() {
@@ -5103,6 +5575,7 @@ test_clear_all_kolla_hint() {
 }
 
 test_clear_all_repeat_after_clear() {
+  local n
   clear_sandbox
   run_lab clear-all --yes
   expect_rc 0 || return 1
@@ -5113,17 +5586,272 @@ test_clear_all_repeat_after_clear() {
   clear_headers_ok || return 1
   if grep -q '^terraform' "${T}/log"; then fail "segunda rodada chamou terraform" || return 1; fi
   if grep -qxF 'Containers Kolla iniciados.' "${T}/out"; then fail "segunda rodada rodou o start" || return 1; fi
+  # as etapas novas pulam o que ja nao existe (o kolla nem tem mais venv nem passwords.yml)
+  for n in 5 6 9 11 12; do
+    clear_secao "${n}" | grep -q '^pulado: ' || fail "segunda rodada: etapa ${n} sem pulado:" || return 1
+  done
 }
 
 test_clear_all_docs() {
   local d s
   run_lab help
-  for s in 'clear-all [--yes]' 'digitar yes' passwords.yml; do
+  for s in 'clear-all [--yes]' 'digitar yes' --keep-images; do
     grep -qF -- "${s}" "${T}/out" || fail "help sem ${s}" || return 1
     for d in README.md docs/larcerto.sh.md; do
       grep -qF -- "${s}" "${PROJECT_DIR}/${d}" || fail "${d} sem ${s}" || return 1
     done
   done
+}
+
+# ---------------------------------------------------------------- install e up (spec lab-install-up)
+
+IU_INSTALL=(venv prereqs prep bootstrap-servers clean-kolla prechecks pull)
+IU_UP=(ready deploy post-deploy start project terraform infra app dns-host checks cert-cloud deploy-https https-cloud)
+
+# iu_steps: as linhas "==> [n/t] etapa" do stdout, como "[n/t] etapa ..." numa linha so
+iu_steps() {
+  grep -oE '^==> \[[0-9]+/[0-9]+\] [a-z-]+' "${T}/out" | awk '{ print $2, $3 }' | paste -sd' '
+}
+
+# iu_want <total> <nome>...: o que o iu_steps deve devolver para uma lista inteira, numerada de 1
+iu_want() {
+  local total="$1" i=0 name out=""
+  shift
+  for name in "$@"; do
+    i=$((i + 1))
+    out+="${out:+ }[${i}/${total}] ${name}"
+  done
+  printf '%s' "${out}"
+}
+
+test_iu_install_order() {
+  all_sandbox
+  export FAKE_CONTAINER_IDS=""
+  run_lab install
+  expect_rc 0 || return 1
+  [[ "$(iu_steps)" == "$(iu_want 7 "${IU_INSTALL[@]}")" ]] || fail "etapas: $(iu_steps)" || return 1
+  [[ "$(tail -1 "${T}/out")" == 'Instalado. Para subir a nuvem e a app: ./larcerto.sh up' ]] || fail "ultima linha: $(tail -1 "${T}/out")" || return 1
+}
+
+test_iu_install_no_cloud() {
+  all_sandbox
+  export FAKE_CONTAINER_IDS=""
+  run_lab install
+  expect_rc 0 || return 1
+  if grep -qE '^kolla (deploy|post-deploy|destroy)' "${T}/log"; then fail "o install rodou deploy, post-deploy ou destroy" || return 1; fi
+  if grep -q '^terraform ' "${T}/log"; then fail "o install rodou o terraform" || return 1; fi
+  grep -q '^kolla pull ' "${T}/log" || fail "o install nao baixou as imagens" || return 1
+}
+
+test_iu_pull_as_root() {
+  all_sandbox
+  run_lab install --from pull
+  expect_rc 0 || return 1
+  local l
+  l="$(grep -E '^sudo env .*kolla-ansible pull ' "${T}/log")"
+  [[ -n "${l}" ]] || fail "kolla-ansible pull sem sudo env (root)" || return 1
+  for p in ' -i ' ' --configdir ' ' --passwords ' 'PYTHONDONTWRITEBYTECODE=1'; do
+    [[ "${l}" == *"${p}"* ]] || fail "pull sem ${p}" || return 1
+  done
+}
+
+test_iu_prereqs_no_kolla_in_install() {
+  all_sandbox
+  export FAKE_CONTAINER_IDS=""
+  run_lab install
+  expect_rc 0 || return 1
+  if grep -q 'containers do Kolla' "${T}/err"; then fail "o install exigiu containers do Kolla" || return 1; fi
+}
+
+test_iu_prereqs_kolla_in_install_app() {
+  all_sandbox
+  export FAKE_CONTAINER_IDS=""
+  run_lab install-app
+  expect_rc 1 || return 1
+  grep -q 'Falta: containers do Kolla' "${T}/err" || fail "install-app nao exigiu os containers do Kolla" || return 1
+}
+
+test_iu_install_twice() {
+  all_sandbox
+  run_lab install
+  expect_rc 0 || return 1
+  run_lab install
+  expect_rc 0 || return 1
+  grep -q '^venv OK: .* (ja estava)$' "${T}/out" || fail "venv sem (ja estava)" || return 1
+}
+
+test_iu_up_order() {
+  all_sandbox
+  run_lab up
+  expect_rc 0 || return 1
+  [[ "$(iu_steps)" == "$(iu_want 13 "${IU_UP[@]}")" ]] || fail "etapas: $(iu_steps)" || return 1
+  grep -qx 'Pronto. Abra https://larcerto.com.br' "${T}/out" || fail "sem a linha Pronto" || return 1
+}
+
+test_iu_up_ready_missing() {
+  local caso
+  for caso in venv terraform chave secrets passwords; do
+    all_sandbox
+    case "${caso}" in
+      venv) rm -f "${T}/venv/.larcerto-venv" ;;
+      terraform) rm -f "${T}/bin/terraform" ;;
+      chave) rm -f "${HOME}/.ssh/larcerto_ed25519" ;;
+      secrets) rm -f "${T}/project/ansible/group_vars/all/secrets.yml" ;;
+      passwords) rm -f "${T}/project/kolla-config/passwords.yml" ;;
+    esac
+    run_lab up
+    [[ "${RC}" -ne 0 ]] || fail "${caso}: o up passou sem o install" || return 1
+    grep -q '^Falta: ' "${T}/err" || fail "${caso}: sem Falta:" || return 1
+    grep -qF 'rode ./larcerto.sh install' "${T}/err" || fail "${caso}: sem a dica do install" || return 1
+    grep -q '^==> \[1/13\] ready' "${T}/out" || fail "${caso}: nao parou no ready" || return 1
+    if grep -q '^==> \[2/13\]' "${T}/out"; then fail "${caso}: seguiu depois do ready" || return 1; fi
+    if grep -q '^kolla ' "${T}/log"; then fail "${caso}: chamou o kolla-ansible" || return 1; fi
+  done
+}
+
+test_iu_ready_read_only() {
+  all_sandbox
+  local sec="${T}/project/ansible/group_vars/all/secrets.yml" antes depois
+  antes="$(sha256sum "${sec}")"
+  # o deploy falha: so o ready e o que vem antes dele rodam
+  export FAKE_KOLLA_FAIL=deploy
+  run_lab up
+  grep -q '^==> \[2/13\] deploy' "${T}/out" || fail "o ready nao passou" || return 1
+  if grep -vF ":5000/" "${T}/log" | grep -qE "^(pip|apt|apt-get|ssh-keygen|curl)( |$)|^sudo (apt|pip)"; then
+    fail "o ready instalou ou baixou algo: $(grep -E '^(pip|apt|ssh-keygen|curl)' "${T}/log" | head -3)" || return 1
+  fi
+  depois="$(sha256sum "${sec}")"
+  [[ "${antes}" == "${depois}" ]] || fail "o secrets.yml mudou" || return 1
+}
+
+test_iu_all_order() {
+  all_sandbox
+  run_lab all
+  expect_rc 0 || return 1
+  [[ "$(iu_steps)" == "$(iu_want 20 "${IU_INSTALL[@]}" "${IU_UP[@]}")" ]] || fail "etapas: $(iu_steps)" || return 1
+  grep -qx 'Pronto. Abra https://larcerto.com.br' "${T}/out" || fail "sem a linha Pronto" || return 1
+}
+
+test_iu_all_from_any() {
+  all_sandbox
+  run_lab all --from deploy
+  expect_rc 0 || return 1
+  [[ "$(grep -m1 '^==> ' "${T}/out")" == '==> [9/20] deploy' ]] || fail "--from deploy: a primeira etapa nao e [9/20] deploy" || return 1
+  if grep -qE '^==> \[[1-8]/20\]' "${T}/out"; then fail "--from deploy rodou etapa anterior" || return 1; fi
+  all_sandbox
+  run_lab all --from pull
+  expect_rc 0 || return 1
+  [[ "$(grep -m1 '^==> ' "${T}/out")" == '==> [7/20] pull' ]] || fail "--from pull: a primeira etapa nao e [7/20] pull" || return 1
+  if grep -qE '^==> \[[1-6]/20\]' "${T}/out"; then fail "--from pull rodou etapa anterior" || return 1; fi
+  # install --from tambem comeca exatamente na etapa
+  all_sandbox
+  run_lab install --from pull
+  expect_rc 0 || return 1
+  [[ "$(grep -m1 '^==> ' "${T}/out")" == '==> [7/7] pull' ]] || fail "install --from pull: a primeira etapa nao e [7/7] pull" || return 1
+  # up --from tambem comeca exatamente na etapa (sem o ready nem o prereqs)
+  all_sandbox
+  run_lab up --from infra
+  expect_rc 0 || return 1
+  [[ "$(grep -m1 '^==> ' "${T}/out")" == '==> [7/13] infra' ]] || fail "up --from infra: a primeira etapa nao e [7/13] infra" || return 1
+}
+
+test_prechecks_hint_from_clean_kolla() {
+  # prechecks falhou: continuar do clean-kolla, que limpa os restos antes de conferir de novo
+  all_sandbox
+  export FAKE_KOLLA_FAIL=prechecks
+  run_lab install
+  expect_rc 7 || return 1
+  expect_cont './larcerto.sh install --from clean-kolla' || fail "install: dica nao volta ao clean-kolla" || return 1
+  all_sandbox
+  export FAKE_KOLLA_FAIL=prechecks
+  run_lab all
+  expect_rc 7 || return 1
+  expect_cont './larcerto.sh all --from clean-kolla' || fail "all: dica nao volta ao clean-kolla" || return 1
+}
+
+test_iu_hint_command() {
+  all_sandbox
+  export FAKE_KOLLA_FAIL=pull
+  run_lab install
+  expect_rc 7 || return 1
+  grep -qx 'FALHOU na etapa 7/7 (pull), codigo 7' "${T}/err" || fail "bloco do pull" || return 1
+  expect_cont './larcerto.sh install --from pull' || fail "install: dica errada" || return 1
+  all_sandbox
+  export FAKE_FAIL=infra FAKE_RC=7
+  run_lab up
+  expect_rc 7 || return 1
+  expect_cont './larcerto.sh up --from infra' || fail "up: dica errada" || return 1
+  all_sandbox
+  export FAKE_FAIL=infra FAKE_RC=7
+  run_lab all
+  expect_rc 7 || return 1
+  expect_cont './larcerto.sh all --from infra' || fail "all: dica errada" || return 1
+}
+
+test_iu_from_unknown() {
+  local args
+  for args in "install --from deploy" "up --from venv" "all --from bogus"; do
+    all_sandbox
+    # shellcheck disable=SC2086
+    run_lab ${args}
+    expect_rc 1 || return 1
+    grep -q "^Etapa desconhecida: '" "${T}/err" || fail "${args}: sem Etapa desconhecida" || return 1
+    if grep -q '^==> ' "${T}/out"; then fail "${args}: alguma etapa rodou" || return 1; fi
+    [[ ! -s "${T}/log" ]] || fail "${args}: chamou algum comando" || return 1
+  done
+}
+
+# nomes antigos de etapa (apelido) no --from: avisam e seguem do nome novo
+test_iu_from_aliases() {
+  local caso cmd velho novo pos
+  local casos=(
+    "all projeto project 12/20" # apelido
+    "all bootstrap project 12/20" # apelido
+    "all nuvem infra 14/20" # apelido
+    "all limpa-kolla clean-kolla 5/20" # apelido
+    "up projeto project 5/13" # apelido
+    "up nuvem infra 7/13" # apelido
+    "install limpa-kolla clean-kolla 5/7" # apelido
+    "install-app nuvem infra 5/8" # apelido
+  )
+  for caso in "${casos[@]}"; do
+    read -r cmd velho novo pos <<<"${caso}"
+    all_sandbox
+    run_lab "${cmd}" --from "${velho}"
+    expect_rc 0 || return 1
+    grep -qxF "AVISO: a etapa ${velho} agora se chama ${novo}; seguindo de ${novo}" "${T}/err" || fail "${cmd} ${velho}: sem aviso" || return 1
+    grep -qxF "==> [${pos}] ${novo}" "${T}/out" || fail "${cmd} ${velho}: nao seguiu de ${novo} em [${pos}]" || return 1
+  done
+}
+
+# comando com nome antigo (apelido): o mesmo do clean-kolla, com aviso
+test_iu_limpa_kolla_alias() {
+  limpa_fakes
+  run_lab clean-kolla
+  expect_rc 0 || return 1
+  cp "${T}/out" "${T}/out.novo"
+  run_lab limpa-kolla # apelido
+  expect_rc 0 || return 1
+  grep -qxF 'AVISO: limpa-kolla agora e clean-kolla; rodando o mesmo' "${T}/err" || fail "sem o aviso" || return 1
+  cmp -s "${T}/out" "${T}/out.novo" || fail "o resultado difere do clean-kolla" || return 1
+}
+
+test_iu_keep_images() {
+  clear_sandbox
+  run_lab clear-all --yes --keep-images
+  expect_rc 0 || return 1
+  clear_secao 6 | grep -qxF 'pulado: --keep-images' || fail "images sem pulado" || return 1
+  clear_secao 12 | grep -qxF 'pulado: --keep-images' || fail "tools sem pulado" || return 1
+}
+
+# opcao com nome antigo (apelido)
+test_iu_manter_imagens_alias() {
+  clear_sandbox
+  run_lab clear-all --yes --manter-imagens # apelido
+  expect_rc 0 || return 1
+  grep -qxF 'AVISO: --manter-imagens agora e --keep-images; seguindo igual' "${T}/err" || fail "sem o aviso" || return 1
+  clear_secao 6 | grep -qxF 'pulado: --keep-images' || fail "images sem pulado" || return 1
+  clear_secao 12 | grep -qxF 'pulado: --keep-images' || fail "tools sem pulado" || return 1
 }
 
 # ---------------------------------------------------------------- runner
