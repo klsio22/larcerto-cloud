@@ -77,6 +77,11 @@ Nada resolveu? Recomece do zero sem baixar as imagens de novo:
 | `Falta: .../ca.crt: a CA nasce na etapa nuvem` | `cert trust` | sim, ao terminar | [Certificado no navegador](#certificado-no-navegador) |
 | Firefox confia, Brave/Chrome mostra "Não seguro" | `cert trust` | sim (versão nova: cria o `~/.pki/nssdb`) | [Certificado no navegador](#certificado-no-navegador) |
 | `~/.pki/nssdb: nao consegui criar o banco do ...` | `cert trust` | não: criar o banco à mão | [Certificado no navegador](#certificado-no-navegador) |
+| `TASK [db : Conferir o fingerprint da chave da MariaDB ...]` com `FAILED` | `up` (`app`) | não: conferir a chave na doc | [Conferências de segurança](#conferências-de-segurança) |
+| `assinatura do SHA256SUMS nao confere com ...: imagem nao usada` | `up` (`project`) | sim, se foi falha de download | [Conferências de segurança](#conferências-de-segurança) |
+| `SHA256 da imagem baixada nao confere com o SHA256SUMS: imagem apagada` | `up` (`project`) | sim (baixa de novo) | [Conferências de segurança](#conferências-de-segurança) |
+| `sem o chaveiro do Ubuntu: conferindo so o SHA256 ...` | `up` (`project`) | não é erro | [Conferências de segurança](#conferências-de-segurança) |
+| `pulado: ... nao parece um venv (sem pyvenv.cfg)` | `clear-all` (`tools`) | não é erro | [Conferências de segurança](#conferências-de-segurança) |
 | `Falta: chave SSH ... (so a privada existe)` | `prereqs` | não: refazer o `.pub` | [Chave SSH do lab](#chave-ssh-do-lab) |
 | `Falta: senha do banco em ansible/group_vars/all/secrets.yml` | `prereqs` | não: trocar `troque-esta-senha` | [Senha do banco](#senha-do-banco) |
 | `rm: cannot remove '.../.ansible/collections/.../__pycache__/...pyc': Permission denied` | `clear-all` (`tools`) | sim (versão nova: apaga como root) | [Coleções com arquivos de root](#clear-all-coleções-com-arquivos-de-root) |
@@ -258,6 +263,27 @@ Falta: .../ansible/files/pki/ca.crt: a CA nasce na etapa infra. Termine o ./larc
 - **Conferir:** o servidor está certo se `openssl s_client -connect cloud.larcerto.com.br:443
   -servername cloud.larcerto.com.br -CAfile ansible/files/pki/ca.crt </dev/null | grep 'Verify return'`
   mostrar `0 (ok)`. Aí o problema está só no navegador.
+
+## Conferências de segurança
+
+O lab confere o que baixa e o que apaga (ver "Segurança do lab" em `docs/nuvem-larcerto.md`).
+
+- **`TASK [db : Conferir o fingerprint da chave da MariaDB ...]` com `FAILED`:** a chave baixada de
+  `mariadb.org` não tem exatamente uma chave principal com o fingerprint de
+  `ansible/roles/db/defaults/main.yml`. Nada foi instalado no apt da VM `db`. Se a MariaDB trocou a
+  chave, conferir o fingerprint novo em <https://mariadb.com/kb/en/gpg/>, atualizar
+  `mariadb_repo_fingerprint` e rodar `./larcerto.sh up --from app`.
+- **`assinatura do SHA256SUMS nao confere com ...: imagem nao usada`:** o `SHA256SUMS` baixado não foi
+  assinado pela chave das cloud images do Ubuntu. Nada foi criado no Glance. Repetir a etapa
+  (`./larcerto.sh up --from project`); se continuar, não usar a imagem.
+- **`SHA256 da imagem baixada nao confere com o SHA256SUMS: imagem apagada`:** download corrompido ou
+  imagem trocada no meio. O `.part` foi apagado; repetir a etapa baixa de novo.
+- **`sem o chaveiro do Ubuntu: conferindo so o SHA256 ...`:** o host não tem
+  `/usr/share/keyrings/ubuntu-cloudimage-keyring.gpg` (pacote `ubuntu-keyring`) ou o `gpgv`. A imagem
+  é conferida só pelo hash. Não é erro.
+- **`pulado: ... nao parece um venv (sem pyvenv.cfg)`:** o `clear-all` não apagou o `VENV_PATH` porque
+  a pasta não é um venv (proteção contra `VENV_PATH` errado). Conferir o caminho; apagar à mão se for
+  mesmo o venv.
 
 ## Avisos normais (não são erro)
 

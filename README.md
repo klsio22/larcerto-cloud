@@ -432,7 +432,7 @@ sudo systemctl enable --now openvswitch-switch   # só se você usa o OVS do Ubu
 sudo rm -f /etc/systemd/system/kolla.target && sudo systemctl daemon-reload
 sudo rm -rf /etc/kolla
 
-# Cache da imagem do Ubuntu (o resto, imagens do Kolla, venv e Terraform, o clear-all já apagou)
+# Cache da imagem do Ubuntu, com o SHA256SUMS e o .sha256 conferidos (o resto, imagens do Kolla, venv e Terraform, o clear-all já apagou)
 rm -rf ~/.cache/larcerto
 
 # Do bootstrap-servers: confira antes de mexer, porque podem servir a outras coisas no seu PC
