@@ -81,6 +81,13 @@ procura em:
 | Brave / Chrome / Chromium em flatpak | `~/.var/app/<app>/data/pki/nssdb` |
 | Firefox nativo (`~/.mozilla` ou `~/.config/mozilla`), flatpak ou snap | `cert9.db` de cada perfil |
 
+O Firefox cria o banco no perfil sozinho. Já o Brave, o Chrome e o Chromium nativos leem o
+`~/.pki/nssdb`, mas nem sempre criam essa pasta. Por isso, se um deles estiver instalado e o banco
+não existir, o `cert trust` cria um banco vazio antes de importar e avisa com
+`~/.pki/nssdb: criado (...)`. Vale para Brave, Chrome, Chromium, Edge, Vivaldi e Opera. O lugar do
+projeto (home, outro HD ou SSD) não importa: os bancos ficam sempre na home do usuário, e a CA é
+copiada para dentro deles.
+
 Depois **feche o navegador por completo** (todas as janelas, não só a aba) e abra de novo: ele só lê a
 CA ao iniciar. A CA é reaproveitada a cada recriação das VMs (`recreate-app`), então isso é feito
 uma vez por CA: de novo só quando o projeto sobe do zero (`clear-all`, depois `install` e `up`), que cria uma CA nova.

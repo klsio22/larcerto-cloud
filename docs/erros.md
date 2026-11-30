@@ -75,6 +75,8 @@ Nada resolveu? Recomece do zero sem baixar as imagens de novo:
 | `interface dummy1 does not support multicast` | `deploy` | não: `./larcerto.sh dummy0` | [Multicast da dummy1](#vip-não-sobe-multicast-da-dummy1) |
 | `Falta: certutil` | `cert trust` | não: `sudo apt install libnss3-tools` | [Certificado no navegador](#certificado-no-navegador) |
 | `Falta: .../ca.crt: a CA nasce na etapa nuvem` | `cert trust` | sim, ao terminar | [Certificado no navegador](#certificado-no-navegador) |
+| Firefox confia, Brave/Chrome mostra "Não seguro" | `cert trust` | sim (versão nova: cria o `~/.pki/nssdb`) | [Certificado no navegador](#certificado-no-navegador) |
+| `~/.pki/nssdb: nao consegui criar o banco do ...` | `cert trust` | não: criar o banco à mão | [Certificado no navegador](#certificado-no-navegador) |
 | `Falta: chave SSH ... (so a privada existe)` | `prereqs` | não: refazer o `.pub` | [Chave SSH do lab](#chave-ssh-do-lab) |
 | `Falta: senha do banco em ansible/group_vars/all/secrets.yml` | `prereqs` | não: trocar `troque-esta-senha` | [Senha do banco](#senha-do-banco) |
 | `rm: cannot remove '.../.ansible/collections/.../__pycache__/...pyc': Permission denied` | `clear-all` (`tools`) | sim (versão nova: apaga como root) | [Coleções com arquivos de root](#clear-all-coleções-com-arquivos-de-root) |
@@ -232,6 +234,30 @@ Falta: .../ansible/files/pki/ca.crt: a CA nasce na etapa infra. Termine o ./larc
 - **`certutil` faltando:** `sudo apt install libnss3-tools` e de novo `./larcerto.sh cert trust`.
 - **`ca.crt` faltando:** a CA LarCerto só existe depois da etapa `infra`. Termine o `up` e rode o
   `cert trust` por último, com o navegador fechado.
+
+### Firefox confia, mas Brave/Chrome mostra "Não seguro"
+
+- **Sintoma:** `https://cloud.larcerto.com.br` (ou `larcerto.com.br`) abre com cadeado no Firefox,
+  mas o Brave, o Chrome ou o Chromium nativo mostra "Não seguro". A saída do `cert trust` não tem
+  nenhuma linha `~/.pki/nssdb: ...`.
+- **Causa:** esses navegadores leem a CA de `~/.pki/nssdb`, mas nem sempre criam essa pasta. Sem
+  ela, a versão antiga do `cert trust` pulava o navegador sem avisar. O Firefox funcionava porque
+  cria o banco no próprio perfil. O disco do projeto não influencia: os bancos ficam na home.
+- **O que fazer:** rodar de novo `./larcerto.sh cert trust`. A versão nova cria o banco e importa a
+  CA (`~/.pki/nssdb: criado (...)` e `~/.pki/nssdb: importado`). Depois, feche o navegador por
+  completo (`brave://restart`) e abra de novo.
+- **Se aparecer `~/.pki/nssdb: nao consegui criar o banco do ...`**, crie o banco à mão e rode o
+  `trust` de novo:
+
+  ```bash
+  mkdir -p ~/.pki/nssdb
+  certutil -N -d sql:$HOME/.pki/nssdb --empty-password
+  ./larcerto.sh cert trust
+  ```
+
+- **Conferir:** o servidor está certo se `openssl s_client -connect cloud.larcerto.com.br:443
+  -servername cloud.larcerto.com.br -CAfile ansible/files/pki/ca.crt </dev/null | grep 'Verify return'`
+  mostrar `0 (ok)`. Aí o problema está só no navegador.
 
 ## Avisos normais (não são erro)
 
