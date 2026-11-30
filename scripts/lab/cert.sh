@@ -297,6 +297,35 @@ cert_bancos_nss() {
 }
 
 
+# Brave/Chrome/Chromium (e Edge, Vivaldi, Opera) nativos leem a CA de ~/.pki/nssdb, mas nao criam esse banco
+# sozinhos. Sem ele o trust pulava o navegador sem aviso (o Firefox cria o banco no perfil e funcionava).
+# Com um desses navegadores instalado e sem o banco, cria um vazio (sem senha, como o Chromium usa).
+# Nunca mexe num banco que ja existe. CERT_CHROMIUM_BINS troca a lista (testes).
+CERT_CHROMIUM_BINS="${CERT_CHROMIUM_BINS:-brave-browser brave google-chrome google-chrome-stable chromium chromium-browser microsoft-edge vivaldi opera}"
+cert_cria_nssdb() {
+  local db="${HOME}/.pki/nssdb" bin achou=""
+  if [[ -f "${db}/cert9.db" ]]; then
+    return 0
+  fi
+  for bin in ${CERT_CHROMIUM_BINS}; do
+    if command -v "${bin}" >/dev/null 2>&1; then
+      achou="${bin}"
+      break
+    fi
+  done
+  if [[ -z "${achou}" ]]; then
+    return 0
+  fi
+  if (umask 077 && mkdir -p "${db}") && certutil -N -d "sql:${db}" --empty-password >/dev/null 2>&1 \
+    && [[ -f "${db}/cert9.db" ]]; then
+    echo "${db}: criado (o ${achou} nativo le a CA daqui e nao cria o banco sozinho)"
+  else
+    echo "${db}: nao consegui criar o banco do ${achou}. A mao: mkdir -p ~/.pki/nssdb && certutil -N -d sql:\$HOME/.pki/nssdb --empty-password" >&2
+  fi
+  return 0
+}
+
+
 # Importa ca.crt num banco: imprime importado, ja estava, substituido ou falhou. Sempre sai 0.
 cert_importa() {
   local db="sql:$1" nova_fp atual_fp trocou=0
@@ -339,6 +368,7 @@ cert_trust() {
     return 1
   fi
 
+  cert_cria_nssdb
   cert_bancos_nss
   if [[ "${#CERT_BANCOS[@]}" -eq 0 ]]; then
     echo "Nenhum banco NSS do usuario encontrado (abra o navegador uma vez e rode de novo)." >&2

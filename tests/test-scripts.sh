@@ -3433,7 +3433,7 @@ cert_fake_certutil() {
 op=""; db=""; a=0; in=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    -L|-D|-A) op="$1" ;;
+    -L|-D|-A|-N) op="$1" ;;
     -d) db="${2#sql:}"; shift ;;
     -i) in="$2"; shift ;;
     -a) a=1 ;;
@@ -3448,6 +3448,9 @@ case "${op}" in
     [[ "${a}" -eq 1 ]] && cat "${store}"
     exit 0 ;;
   -D) rm -f "${store}"; exit 0 ;;
+  -N)
+    [[ -n "${FAKE_CERTUTIL_FAIL_NEW:-}" ]] && exit 1
+    : >"${db}/cert9.db" ;;
   -A)
     if [[ -n "${FAKE_CERTUTIL_FAIL_ADD:-}" && "${db}" == *"${FAKE_CERTUTIL_FAIL_ADD}" ]]; then exit 1; fi
     cp "${in}" "${store}" ;;
@@ -3465,7 +3468,9 @@ cert_sandbox() {
   export PATH="${T}/bin:${PATH}"
   export FAKE_PKI="${T}/project/ansible/files/pki"
   export FAKE_SERVED_PEM="${FAKE_PKI}/larcerto.crt"
-  unset FAKE_SERVED_DOWN FAKE_ANSIBLE_RC FAKE_NEW_PKI CERT_NOW CERT_WARN_DAYS FAKE_CLOUD_PKI FAKE_SERVED_CLOUD_PEM
+  unset FAKE_SERVED_DOWN FAKE_ANSIBLE_RC FAKE_NEW_PKI CERT_NOW CERT_WARN_DAYS FAKE_CLOUD_PKI FAKE_SERVED_CLOUD_PEM FAKE_CERTUTIL_FAIL_NEW
+  # Sem navegador Chromium por padrao: o resultado nao depende do Brave/Chrome instalado na maquina.
+  export CERT_CHROMIUM_BINS="navegador-chromium-de-teste"
   mkdir -p "${HOME}" "${T}/project/ansible/inventory" "${T}/venv/bin"
   printf '[web]\nweb ansible_host=172.24.4.199\n' >"${T}/project/ansible/inventory/hosts.ini"
   cert_gera_pki "${FAKE_PKI}" 825
@@ -3790,6 +3795,57 @@ test_cert_trust_no_database() {
   expect_rc 1 || return 1
   grep -qF 'Nenhum banco NSS' "${T}/err" || fail "sem a mensagem de nenhum banco" || return 1
   if grep -q '^certutil -A' "${T}/log"; then fail "importou sem banco" || return 1; fi
+}
+
+# Brave nativo sem ~/.pki/nssdb (so o Firefox tinha banco): o trust cria o banco e importa nele tambem.
+test_cert_trust_creates_nssdb_for_brave() {
+  cert_sandbox
+  cert_fake_certutil
+  mkdir -p "${HOME}/.mozilla/firefox/abc.default"
+  : >"${HOME}/.mozilla/firefox/abc.default/cert9.db"
+  fake navegador-chromium-de-teste 'exit 0'
+  run_lab cert trust
+  expect_rc 0 || return 1
+  grep -qx "${HOME}/.pki/nssdb: criado (o navegador-chromium-de-teste nativo le a CA daqui e nao cria o banco sozinho)" "${T}/out" \
+    || fail "nao avisou que criou o banco" || return 1
+  grep -qx "${HOME}/.pki/nssdb: importado" "${T}/out" || fail "nao importou no banco novo" || return 1
+  grep -qx "${HOME}/.mozilla/firefox/abc.default: importado" "${T}/out" || fail "Firefox deixou de ser importado" || return 1
+  [[ "$(stat -c %a "${HOME}/.pki/nssdb")" == 700 ]] || fail "banco criado sem modo 700" || return 1
+}
+
+# Sem Brave/Chrome/Chromium nativo: nao cria ~/.pki (comportamento de antes).
+test_cert_trust_no_chromium_no_nssdb() {
+  cert_sandbox
+  cert_fake_certutil
+  mkdir -p "${HOME}/.mozilla/firefox/abc.default"
+  : >"${HOME}/.mozilla/firefox/abc.default/cert9.db"
+  run_lab cert trust
+  expect_rc 0 || return 1
+  [[ ! -e "${HOME}/.pki" ]] || fail "criou ~/.pki sem navegador Chromium" || return 1
+  if grep -q '^certutil -N' "${T}/log"; then fail "chamou certutil -N" || return 1; fi
+}
+
+# Banco que ja existe nunca e recriado.
+test_cert_trust_keeps_existing_nssdb() {
+  cert_trust_sandbox
+  fake navegador-chromium-de-teste 'exit 0'
+  run_lab cert trust
+  expect_rc 0 || return 1
+  if grep -q '^certutil -N' "${T}/log"; then fail "recriou um banco existente" || return 1; fi
+  if grep -q 'criado' "${T}/out"; then fail "disse que criou um banco existente" || return 1; fi
+}
+
+# certutil -N falhou: avisa como criar a mao e segue com os outros bancos.
+test_cert_trust_nssdb_create_fails() {
+  cert_sandbox
+  cert_fake_certutil
+  mkdir -p "${HOME}/.mozilla/firefox/abc.default"
+  : >"${HOME}/.mozilla/firefox/abc.default/cert9.db"
+  fake navegador-chromium-de-teste 'exit 0'
+  FAKE_CERTUTIL_FAIL_NEW=1 run_lab cert trust
+  expect_rc 0 || return 1
+  grep -qF 'nao consegui criar o banco do navegador-chromium-de-teste' "${T}/err" || fail "sem o aviso de falha" || return 1
+  grep -qx "${HOME}/.mozilla/firefox/abc.default: importado" "${T}/out" || fail "falha parou o Firefox" || return 1
 }
 
 test_cert_trust_already_there() {
