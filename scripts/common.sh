@@ -1,15 +1,12 @@
-# Helpers compartilhados pelos modulos de scripts/ (carregados pelo larcerto.sh).
-# Carregar com: source "${SCRIPT_DIR}/scripts/common.sh" (SCRIPT_DIR = raiz do repo).
+# Helpers shared by the scripts/ modules (sourced by larcerto.sh).
 # shellcheck shell=bash
 
 GLOBALS_YML="${SCRIPT_DIR}/kolla-config/globals.yml"
 
-# Cabeçalho de etapa: "==> <texto>".
 step() {
   echo "==> $*"
 }
 
-# Root sem senha: NOPASSWD, senao Docker+nsenter (grupo docker), senao sudo interativo.
 run_as_root() {
   if [[ "${EUID}" -eq 0 ]]; then
     "$@"
@@ -29,8 +26,8 @@ run_as_root() {
 }
 
 DOCKER=()
-# libvirt do host (unidades do systemd): compartilha o /run com o nova_libvirt do Kolla e o virtlogd
-# dele atende as VMs, que nascem em ERROR (console.log inexistente). Para, sem disable: volta no boot.
+# The host libvirt shares /run with Kolla's nova_libvirt and its virtlogd takes the VMs (ERROR, no
+# console.log): stop it without disable, so it comes back on boot.
 HOST_LIBVIRT_UNITS=(libvirtd.socket libvirtd virtlogd.socket virtlogd)
 
 host_libvirt_active() {
@@ -41,7 +38,6 @@ host_libvirt_active() {
   return 1
 }
 
-# stop_host_libvirt: 0 = parou agora; 1 = ja estava parado, AUTO_STOP_HOST_LIBVIRT=false ou o stop falhou (avisa).
 stop_host_libvirt() {
   host_libvirt_active || return 1
   if [[ "${AUTO_STOP_HOST_LIBVIRT:-true}" != "true" ]]; then
@@ -76,7 +72,6 @@ docker_cmd() {
   "${DOCKER[@]}" "$@"
 }
 
-# Lê "key: value" ativo (não comentado) de globals.yml; imprime <default> se ausente.
 read_globals() {
   local key="$1"
   local default="$2"

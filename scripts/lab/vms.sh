@@ -1,9 +1,7 @@
-# vms: lista as VMs do projeto larcerto (status, IP privado, floating IP e a linha de ssh), so leitura.
-# Carregado pelo larcerto.sh (SCRIPT_DIR = raiz do repo), depois do install.sh: usa os_cli, CLOUDS_YAML,
-# OPENSTACK_BIN e VENV_DIR de la. Le da API (nao do inventario) porque o floating IP muda num novo apply.
+# vms: read-only list of the larcerto project VMs.
+# Reads the API, not the inventory: the floating IP changes on every new apply.
 # shellcheck shell=bash
 
-# Rede public: o IP da VM dentro dela e o floating; o outro e o da larcerto-net.
 VMS_PUBLIC_CIDR="${EXT_NET_CIDR:-172.24.4.0/24}"
 
 cmd_vms() {

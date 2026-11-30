@@ -1,9 +1,7 @@
-# install, up, install-app, start-app e recreate-app: sequencias de etapas, com retorno em caso de erro.
-# Carregado pelo larcerto.sh (SCRIPT_DIR = raiz do repo). Cada etapa roda numa subshell, para o
-# exit dela nao derrubar o larcerto.sh e o codigo volta para quem chamou.
+# install, up, install-app, start-app, recreate-app and clear-all: step sequences with a hint on failure.
+# Each step runs in a subshell, so its exit does not stop larcerto.sh and the code goes back to the caller.
 # shellcheck shell=bash
 
-# install (instala e configura, sem subir nada) e up (sobe a nuvem e a app). O all foi removido.
 LAB_INSTALL_STEPS=(venv prereqs prep bootstrap-servers clean-kolla prechecks pull)
 UP_STEPS=(ready deploy post-deploy start project terraform infra app dns-host checks cert-cloud deploy-https https-cloud)
 INSTALL_STEPS=(prereqs start project terraform infra app dns-host checks)
@@ -19,7 +17,7 @@ VENV_DIR="${VENV_PATH:-$HOME/venvs/kolla}"
 OPENSTACK_BIN="${VENV_DIR}/bin/openstack"
 ANSIBLE_PLAYBOOK_BIN="${VENV_DIR}/bin/ansible-playbook"
 LOCAL_BIN="${HOME}/.local/bin"
-# Chave propria do lab: a pessoal (a do GitHub, em ~/.ssh) nunca e usada nem apagada.
+# The lab's own key: the personal one in ~/.ssh is never used nor deleted.
 SSH_KEY="${HOME}/.ssh/larcerto_ed25519"
 SSH_PUB="${SSH_KEY}.pub"
 TF_CHECKPOINT_URL="https://checkpoint-api.hashicorp.com/v1/check/terraform"
@@ -27,23 +25,19 @@ START_APP_WAIT="${START_APP_WAIT:-120}"
 DOMAIN_URL="https://larcerto.com.br"
 CA_CERT="ansible/files/pki/ca.crt"
 
-# Falta de pre-requisito: uma linha por item, com o comando que resolve.
 falta() {
   echo "Falta: $1 -> $2" >&2
   FALTAM=$((FALTAM + 1))
 }
 
-# Terraform: o do PATH, ou o instalado em ~/.local/bin (o PATH pode nao ter ~/.local/bin).
 terraform_bin() {
   command -v terraform 2>/dev/null || printf '%s\n' "${LOCAL_BIN}/terraform"
 }
 
-# Cliente openstack do venv, com a nuvem do devops1 (start-app e etapas da nuvem).
 os_cli() {
   OS_CLIENT_CONFIG_FILE="${CLOUDS_YAML}" OS_CLOUD=larcerto-devops1 "${OPENSTACK_BIN}" "$@"
 }
 
-# Baixa, confere o SHA-256 e so entao grava ~/.local/bin/terraform.
 install_terraform() {
   local version="${TERRAFORM_VERSION:-}" zip base dir
   if [[ -z "${version}" ]]; then
@@ -80,8 +74,7 @@ install_terraform() {
   "${LOCAL_BIN}/terraform" version | head -1
 }
 
-# App local ja criada: reaproveita o DB_PASSWORD de app/.env no secrets.yml.
-# Nunca imprime a senha.
+# Never prints the password.
 secrets_from_app_env() {
   local env_file="${SCRIPT_DIR}/app/.env" val
   [[ -f "${env_file}" ]] || return 1
@@ -92,7 +85,7 @@ secrets_from_app_env() {
     val="${val:1:${#val}-2}"
   fi
   [[ -n "${val}" ]] || return 1
-  # O role db poe a senha entre aspas simples no SQL (roles/db/tasks/main.yml).
+  # The db role puts the password between single quotes in SQL.
   if [[ "${val}" == *"'"* ]]; then
     echo "DB_PASSWORD de app/.env tem aspas simples, que o role db nao aceita: preencha o secrets.yml a mao" >&2
     return 1
@@ -103,8 +96,7 @@ secrets_from_app_env() {
   echo "secrets.yml criado a partir de app/.env (mesma senha do banco da app local)"
 }
 
-# Sem app/.env para copiar: senha aleatoria (so letras e numeros, o role db usa aspas simples no SQL).
-# Nunca imprime a senha.
+# Letters and digits only: the db role puts the password between single quotes in SQL.
 secrets_random() {
   local val
   val="$(python3 -I -c 'import secrets; print(secrets.token_hex(16))')" || return 1
@@ -115,7 +107,6 @@ secrets_random() {
   echo "secrets.yml criado com senha aleatoria"
 }
 
-# Chave SSH do lab: cria o par se faltar; nunca sobrescreve uma chave que ja existe.
 ssh_key_lab() {
   if [[ -f "${SSH_KEY}" && -f "${SSH_PUB}" ]]; then
     return 0
@@ -137,7 +128,6 @@ ssh_key_lab() {
   fi
 }
 
-# Pre-requisitos do install-app ou do start-app.
 step_prereqs() {
   FALTAM=0
   if [[ "${MODE}" == install || "${MODE}" == recreate ]]; then
@@ -145,7 +135,6 @@ step_prereqs() {
       if [[ ! -x "${LOCAL_BIN}/terraform" ]] && ! install_terraform; then
         falta "Terraform (>= 1.5)" "instale a mao: ver README.md, secao Requisitos"
       fi
-      # Confere o PATH de novo: depois da instalacao o binario pode estar em ~/.local/bin, que ja esta no PATH.
       if [[ -x "${LOCAL_BIN}/terraform" ]] && ! command -v terraform >/dev/null 2>&1; then
         echo "AVISO: ${LOCAL_BIN} nao esta no PATH: usando ${LOCAL_BIN}/terraform nesta execucao; acrescente ao PATH"
       fi
@@ -159,7 +148,6 @@ step_prereqs() {
   fi
   if [[ "${MODE}" == install || "${MODE}" == recreate ]]; then
     if [[ ! -f "${SECRETS_YML}" && ! -f "${SCRIPT_DIR}/app/.env" ]]; then
-      # maquina nova (ou depois do clear-all): nada para copiar, entao sorteia a senha
       secrets_random || falta "senha do banco em ansible/group_vars/all/secrets.yml" \
         "cp ansible/group_vars/all/secrets.yml.example ansible/group_vars/all/secrets.yml (e troque a senha)"
     elif [[ ! -f "${SECRETS_YML}" ]] || grep -q 'troque-esta-senha' "${SECRETS_YML}"; then
@@ -175,7 +163,6 @@ step_prereqs() {
     echo "Rode antes: ./larcerto.sh install-app" >&2
     return 1
   fi
-  # No install os containers do Kolla so existem depois do deploy: so os outros comandos exigem.
   if [[ "${PREREQS_NEED_KOLLA:-1}" == 1 ]] && ! grep -q . <<<"$(docker_cmd ps -aq --filter label=kolla_version 2>/dev/null)"; then
     falta "containers do Kolla (o deploy ainda nao rodou)" "./larcerto.sh deploy"
   fi
@@ -190,7 +177,7 @@ step_start() {
 }
 
 step_project() {
-  # clouds.yaml de root (post-deploy de uma versao antiga, ou up --from project): o project.sh nao le
+  # post-deploy may have left clouds.yaml owned by root, and project.sh cannot read it.
   kolla_own_config
   bash "${SCRIPT_DIR}/cloud/project.sh"
 }
@@ -199,8 +186,7 @@ step_venv() {
   cmd_venv
 }
 
-# So quando o host ainda nao foi preparado: o bootstrap-servers reinicia o Docker, e reiniciar com a
-# nuvem no ar foi o provavel gatilho do Kolla quebrado de 27/11/2026.
+# Only on a host not prepared yet: bootstrap-servers restarts Docker, which can break a running Kolla.
 step_bootstrap_servers() {
   if kolla_host_preparado; then
     echo "pulado: host ja preparado para o Kolla (Docker configurado e hostname no IP da $(network_iface))"
@@ -213,7 +199,6 @@ step_clean_kolla() {
   cmd_clean_kolla
 }
 
-# --from com um nome antigo de etapa (apelido): bootstrap ate 28/11/2026; projeto, nuvem e limpa-kolla ate 29/11/2026.
 from_alias() {
   case "$1" in
     bootstrap|projeto)
@@ -224,7 +209,7 @@ from_alias() {
       echo "AVISO: a etapa nuvem agora se chama infra; seguindo de infra" >&2
       echo infra
       ;;
-    limpa-kolla) # apelido
+    limpa-kolla) # alias
       echo "AVISO: a etapa limpa-kolla agora se chama clean-kolla; seguindo de clean-kolla" >&2
       echo clean-kolla
       ;;
@@ -287,13 +272,11 @@ step_prechecks() {
   cmd_kolla prechecks
 }
 
-# Baixa as imagens do Kolla (~11 GB na primeira vez) sem criar nem mudar container.
 step_pull() {
   cmd_kolla pull
 }
 
-# So leitura: confere que o install foi feito, antes de o deploy gastar uma hora. Nao instala nem
-# cria nada, e nao le o conteudo do secrets.yml nem do passwords.yml.
+# Read-only: never reads the contents of secrets.yml or passwords.yml.
 step_ready() {
   FALTAM=0
   local todo="rode ./larcerto.sh install"
@@ -333,7 +316,6 @@ step_https_cloud() {
   bash "${SCRIPT_DIR}/tests/cloud-checks.sh" https_cloud
 }
 
-# Religa so as VMs SHUTOFF e espera as 4 ACTIVE.
 step_vms() {
   local vms=(dns ca db web) vm status pending
   for vm in "${vms[@]}"; do
@@ -362,10 +344,6 @@ step_vms() {
   return 1
 }
 
-# Dica por etapa, mostrada no bloco de falha. Uma linha por item:
-#   D <texto>          o que houve (linha "Dica:")
-#   V <cmd>|<motivo>   para investigar (bloco "Para ver:")
-#   A <cmd>|<motivo>   rodar antes de continuar (bloco "Para continuar:", antes do comando de retomar)
 step_hint() {
   case "$1" in
     prep) echo "D veja o erro acima"
@@ -410,7 +388,6 @@ step_hint() {
   esac
 }
 
-# fail_cmd <cmd>|<motivo>: uma linha de comando do bloco de falha, com o motivo alinhado.
 fail_cmd() {
   local cmd="${1%%|*}" why=""
   [[ "$1" == *"|"* ]] && why="${1#*|}"
@@ -421,7 +398,6 @@ fail_cmd() {
   fi
 }
 
-# fail_block <n> <total> <etapa> <codigo> <funcao de dica> <comando de retomar>
 fail_block() {
   local n="$1" total="$2" step="$3" rc="$4" hint="$5" cont="$6" line dica="" e
   local -a ver=() antes=()
@@ -446,7 +422,6 @@ fail_block() {
   } >&2
 }
 
-# Roda a lista de etapas. Argumentos: modo (install|start), etapa inicial (--from), etapas...
 run_steps() {
   local mode="$1" from="$2"
   shift 2
@@ -459,15 +434,13 @@ run_steps() {
   for step in "${steps[@]}"; do
     n=$((n + 1))
     [[ "${step}" == "${from}" ]] && started=1
-    # install-app, start-app e recreate-app conferem os pre-requisitos mesmo com --from. No install
-    # e up, o --from comeca exatamente na etapa: o prereqs e do install, e o up tem o ready.
+    # install-app, start-app and recreate-app check the prereqs even with --from; install and up start exactly there.
     if [[ "${started}" -eq 0 ]] && ! [[ "${step}" == prereqs && "${mode}" =~ ^(install|start|recreate)$ ]]; then
       continue
     fi
     [[ "${step}" == "${TIMER_FROM:-}" ]] && TIMER_T0="${SECONDS}"
     echo "==> [${n}/${total}] ${step}"
-    # set -e dentro da subshell: um comando que falha no meio da etapa para a etapa.
-    # Nao pode ficar num "||" (o bash desliga o set -e la dentro).
+    # set -e inside the subshell; it cannot sit in a "||" (bash turns set -e off there).
     set +e
     ( set -e; "${prefix}${step//-/_}" )
     rc=$?
@@ -492,7 +465,7 @@ run_steps() {
     else
       cont="./larcerto.sh start-app"
     fi
-    # prechecks falhou: quase sempre e um resto do Kolla quebrado; continuar do clean-kolla limpa antes
+    # A failed prechecks is almost always a broken Kolla leftover: continue from clean-kolla.
     [[ "${step}" == prechecks && "${mode}" == setup ]] && cont="${cont% prechecks} clean-kolla"
     fail_block "${n}" "${total}" "${step}" "${rc}" "${hint}" "${cont}"
     return "${rc}"
@@ -500,7 +473,6 @@ run_steps() {
   return 0
 }
 
-# Ultima linha de sucesso: a URL e como fazer o navegador confiar na CA.
 resumo_sucesso() {
   echo "Pronto. Abra ${DOMAIN_URL}"
   echo "Para o navegador confiar no HTTPS: ./larcerto.sh cert trust (ou importe ${CA_CERT} a mao)."
@@ -523,8 +495,6 @@ install_app() {
   resumo_sucesso
 }
 
-# phase_run <comando> <modo> <nome da lista de etapas> [--from <etapa>]: install e up.
-# Cada um valida o --from contra a propria lista (o nome antigo vira o novo pelo from_alias).
 phase_run() {
   local cmd="$1" mode="$2" list="$3"
   shift 3
@@ -541,14 +511,11 @@ phase_run() {
     return 1
   fi
   MODE=install
-  # os containers do Kolla so existem depois do deploy: o prereqs do install nao os exige
   PREREQS_NEED_KOLLA=0
   run_steps "${mode}" "${from}" "${phase_steps[@]}"
 }
 
-# Sem "|| return": o bash desligaria o set -e das etapas (ver run_steps); o set -e do larcerto.sh
-# encerra com o codigo da etapa que falhou.
-# install: instala e configura, baixa as imagens e confere o host; nao sobe nada.
+# No "|| return": bash would turn set -e off in the steps (see run_steps).
 run_install() {
   phase_run install setup LAB_INSTALL_STEPS "$@"
   echo "Instalado. Para subir a nuvem e a app: ./larcerto.sh up"
@@ -570,7 +537,6 @@ start_app() {
   resumo_sucesso
 }
 
-# Apaga a infra da app (Terraform) e recria tudo; o projeto, o devops1 e a CA ficam.
 recreate_app() {
   local yes=0 resposta="" s
   case "${1:-}" in
@@ -601,14 +567,11 @@ recreate_app() {
   resumo_sucesso
 }
 
-
-# clear-all: apaga o projeto inteiro e nao sobe nada de volta. Cada etapa pula o que ja nao existe,
-# entao repetir o comando e o jeito de continuar depois de uma falha.
+# clear-all: every step skips what is already gone, so running it again continues after a failure.
 clear_tem_kolla() {
   grep -q . <<<"$(docker_cmd ps -aq --filter label=kolla_version 2>/dev/null)"
 }
 
-# 0 = ha VMs do Terraform para apagar com a nuvem no ar; senao diz por que pula.
 clear_ha_app() {
   if ! clear_tem_kolla; then
     echo "pulado: nenhum container do Kolla (a nuvem ja foi apagada)"
@@ -620,9 +583,8 @@ clear_ha_app() {
   fi
 }
 
-# A nuvem so sobe aqui para o terraform destroy (destroy-app) poder apagar as VMs pela API. Se ela nao sobe
-# (Kolla quebrado: keepalived/haproxy mortos, sem VIP), o clear-all segue: a etapa kolla apaga containers e
-# volumes, e as VMs com eles; a etapa files apaga o tfstate. A marca CLEAR_SEM_API diz ao destroy-app para pular.
+# The cloud only starts so terraform destroy can remove the VMs; if it does not, the kolla step removes
+# them with the volumes and CLEAR_SEM_API tells destroy-app to skip.
 clear_start() {
   clear_ha_app || return 0
   local rc
@@ -659,8 +621,6 @@ clear_ext_net() {
   cmd_ext_net --down
 }
 
-# Sem venv/passwords.yml e sem container: um clear anterior ja apagou tudo, entao nao ha o que destruir
-# (o kolla-ansible nem existe mais). Com container vivo, segue e falha com a mensagem de sempre.
 clear_kolla() {
   if { [[ ! -x "${KOLLA_BIN}" ]] || [[ ! -f "${PASSWORDS_FILE}" ]]; } && ! clear_tem_kolla; then
     echo "pulado: nenhum container do Kolla e sem kolla-ansible ou passwords.yml (ja foi apagado)"
@@ -669,7 +629,7 @@ clear_kolla() {
   cmd_kolla destroy
 }
 
-# Imagens quay.io/openstack.kolla/*: so elas (a alpine do run_as_root e outras ficam).
+# Only quay.io/openstack.kolla/* images (the run_as_root alpine and others stay).
 clear_images() {
   local ref n=0 refs
   if [[ "${CLEAR_KEEP_IMAGES:-0}" == 1 ]]; then
@@ -714,8 +674,7 @@ clear_files() {
   echo "Arquivos gerados apagados."
 }
 
-# Configuracao gerada: so depois de kolla e destroy-app (o run_steps para na primeira falha), senao as
-# senhas se perderiam com volumes ainda vivos. A chave SSH pessoal nunca e tocada.
+# Generated config only after kolla and destroy-app, else the passwords would go while the volumes live.
 clear_config() {
   local f fez=0
   step "Configuracao gerada: passwords.yml, secrets.yml, app/.env e a chave SSH do lab"
@@ -752,7 +711,7 @@ clear_trust() {
   done
 }
 
-# dummy0 e dummy1 (nomes do globals.yml): so apaga se for do tipo dummy, nunca uma placa.
+# Only deletes dummy interfaces, never a real NIC.
 clear_network() {
   local ifc vistas=" "
   for ifc in "$(network_iface)" "$(external_iface)"; do
@@ -769,15 +728,11 @@ clear_network() {
   done
 }
 
-# Colecoes do kolla-ansible install-deps (requirements-core.yml + requirements.yml). Outras coleções
-# de ~/.ansible/collections podem ser de outros projetos e ficam.
+# Only the collections from kolla-ansible install-deps; others may belong to other projects.
 CLEAR_COLECOES=(ansible.netcommon ansible.posix ansible.utils community.crypto community.general
   community.docker containers.podman openstack.kolla)
 
-# Venv, colecoes do Ansible, Terraform e providers: o que o install baixa e constroi. Vem depois da etapa
-# kolla, que precisa do venv.
-# Apaga um caminho do lab. O kolla-ansible roda como root com as colecoes da home do usuario, e o
-# Python deixava __pycache__ de root la dentro: se o rm comum falhar, repete como root no mesmo caminho.
+# kolla-ansible runs as root and left root-owned __pycache__ in the collections: retry the rm as root.
 clear_rm() {
   rm -rf -- "$1" 2>/dev/null && return 0
   echo "sem permissao em ${1}: apagando como root (arquivos criados pelo kolla-ansible)"
@@ -791,7 +746,7 @@ clear_tools() {
     return 0
   fi
   step "Ferramentas: venv, colecoes do Ansible, Terraform e providers"
-  # VENV_DIR vem de VENV_PATH ou de ~/venvs/kolla; nunca apaga "", "/" ou o proprio HOME
+  # VENV_DIR comes from VENV_PATH or ~/venvs/kolla; never "", "/" or HOME, and only a real venv.
   if [[ -n "${VENV_DIR}" && "${VENV_DIR}" != / && "${VENV_DIR}" != "${HOME}" && -e "${VENV_DIR}" \
     && ! -f "${VENV_DIR}/pyvenv.cfg" ]]; then
     echo "pulado: ${VENV_DIR} nao parece um venv (sem pyvenv.cfg)"
@@ -825,7 +780,6 @@ clear_tools() {
 clear_wired() {
   local nif
   nif="$(network_iface)"
-  # a etapa network apagou a dummy: nao ha cabo a reconectar, e o fix-wired reclamaria que ela sumiu
   if [[ "${nif}" == dummy* ]] && ! ip link show "${nif}" >/dev/null 2>&1; then
     echo "pulado: network_interface ${nif} e virtual e ja foi removida (nenhuma placa real a reconectar)"
     return 0
@@ -857,7 +811,7 @@ clear_all() {
     case "${arg}" in
       --yes) yes=1 ;;
       --keep-images) CLEAR_KEEP_IMAGES=1 ;;
-      --manter-imagens) # apelido do nome antigo
+      --manter-imagens) # old name alias
         echo "AVISO: --manter-imagens agora e --keep-images; seguindo igual" >&2
         CLEAR_KEEP_IMAGES=1
         ;;
@@ -889,7 +843,7 @@ clear_all() {
   fi
   MODE=clear
   TIMER_T0="${SECONDS}"
-  # marca entre etapas (cada etapa roda numa subshell): a nuvem nao subiu no start
+  # Marker between steps (each runs in a subshell): the cloud did not start.
   CLEAR_SEM_API="${TMPDIR:-/tmp}/larcerto-clear-sem-api.$$"
   rm -f "${CLEAR_SEM_API}"
   set +e
