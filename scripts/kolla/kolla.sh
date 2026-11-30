@@ -265,7 +265,7 @@ kolla_check_hostname() {
 }
 
 # O papel docker do bootstrap-servers grava "bridge": "none" no daemon.json (roles/docker do
-# openstack.kolla). Com isso e o hostname certo, o host ja esta preparado e o all pula o bootstrap-servers.
+# openstack.kolla). Com isso e o hostname certo, o host ja esta preparado e o install pula o bootstrap-servers.
 DOCKER_DAEMON_JSON="${DOCKER_DAEMON_JSON:-/etc/docker/daemon.json}"
 kolla_host_preparado() {
   grep -qE '"bridge"[[:space:]]*:[[:space:]]*"none"' "${DOCKER_DAEMON_JSON}" 2>/dev/null || return 1

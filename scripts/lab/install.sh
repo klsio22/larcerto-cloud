@@ -1,12 +1,11 @@
-# install, up, all, install-app, start-app e recreate-app: sequencias de etapas, com retorno em caso de erro.
+# install, up, install-app, start-app e recreate-app: sequencias de etapas, com retorno em caso de erro.
 # Carregado pelo larcerto.sh (SCRIPT_DIR = raiz do repo). Cada etapa roda numa subshell, para o
 # exit dela nao derrubar o larcerto.sh e o codigo volta para quem chamou.
 # shellcheck shell=bash
 
-# install (instala e configura, sem subir nada) e up (sobe a nuvem e a app); all = os dois.
+# install (instala e configura, sem subir nada) e up (sobe a nuvem e a app). O all foi removido.
 LAB_INSTALL_STEPS=(venv prereqs prep bootstrap-servers clean-kolla prechecks pull)
 UP_STEPS=(ready deploy post-deploy start project terraform infra app dns-host checks cert-cloud deploy-https https-cloud)
-ALL_STEPS=("${LAB_INSTALL_STEPS[@]}" "${UP_STEPS[@]}")
 INSTALL_STEPS=(prereqs start project terraform infra app dns-host checks)
 START_APP_STEPS=(prereqs start vms dns-host checks)
 RECREATE_STEPS=(prereqs start destroy terraform infra app dns-host checks)
@@ -176,7 +175,7 @@ step_prereqs() {
     echo "Rode antes: ./larcerto.sh install-app" >&2
     return 1
   fi
-  # No install/all os containers do Kolla so existem depois do deploy: so os outros comandos exigem.
+  # No install os containers do Kolla so existem depois do deploy: so os outros comandos exigem.
   if [[ "${PREREQS_NEED_KOLLA:-1}" == 1 ]] && ! grep -q . <<<"$(docker_cmd ps -aq --filter label=kolla_version 2>/dev/null)"; then
     falta "containers do Kolla (o deploy ainda nao rodou)" "./larcerto.sh deploy"
   fi
@@ -191,7 +190,7 @@ step_start() {
 }
 
 step_project() {
-  # clouds.yaml de root (post-deploy de uma versao antiga, ou all --from project): o project.sh nao le
+  # clouds.yaml de root (post-deploy de uma versao antiga, ou up --from project): o project.sh nao le
   kolla_own_config
   bash "${SCRIPT_DIR}/cloud/project.sh"
 }
@@ -367,7 +366,7 @@ step_hint() {
       echo "A ./larcerto.sh install|instala e configura o que falta" ;;
     prechecks) echo "D veja qual checagem do Kolla falhou acima"
       echo "V ./larcerto.sh clean-kolla|porta ocupada, container sem imagem ou socket orfao do libvirt: limpa o Kolla quebrado"
-      echo "V ./larcerto.sh bootstrap-servers|forca o preparo do host (o all so roda quando falta; reinicia o Docker)" ;;
+      echo "V ./larcerto.sh bootstrap-servers|forca o preparo do host (o install so roda quando falta; reinicia o Docker)" ;;
     deploy) echo "D veja a tarefa do Kolla que falhou acima"
       echo "V ./larcerto.sh status|estado dos containers" ;;
     post-deploy) echo "D veja o erro do kolla-ansible post-deploy acima; ele gera o clouds.yaml do admin" ;;
@@ -380,7 +379,7 @@ step_hint() {
       echo "V ./larcerto.sh cert|compara o certificado servido" ;;
     start) echo "D veja a saida do start acima; se a API nao respondeu no VIP, espere uns segundos e continue"
       echo "V ./larcerto.sh status|estado do Kolla"
-      echo "A ./larcerto.sh clean-kolla|so se o erro for snapshot/container not found (Kolla quebrado; depois, ./larcerto.sh all --from prechecks)" ;;
+      echo "A ./larcerto.sh clean-kolla|so se o erro for snapshot/container not found (Kolla quebrado; depois, ./larcerto.sh install --from prechecks)" ;;
     project) echo "D veja o erro do cloud/project.sh acima; ele pula o que ja existe, entao repetir e seguro"
       echo "V ./larcerto.sh status|estado do Kolla" ;;
     destroy) echo "D veja o erro do terraform destroy acima; repetir e seguro: ele so apaga o que ainda existe" ;;
@@ -445,7 +444,7 @@ run_steps() {
   for step in "${steps[@]}"; do
     n=$((n + 1))
     [[ "${step}" == "${from}" ]] && started=1
-    # install-app, start-app e recreate-app conferem os pre-requisitos mesmo com --from. No all, install
+    # install-app, start-app e recreate-app conferem os pre-requisitos mesmo com --from. No install
     # e up, o --from comeca exatamente na etapa: o prereqs e do install, e o up tem o ready.
     if [[ "${started}" -eq 0 ]] && ! [[ "${step}" == prereqs && "${mode}" =~ ^(install|start|recreate)$ ]]; then
       continue
@@ -461,12 +460,10 @@ run_steps() {
     if [[ "${rc}" -eq 0 ]]; then
       continue
     fi
-    if [[ "${step}" == prereqs && "${mode}" != all && "${mode}" != setup ]]; then
+    if [[ "${step}" == prereqs && "${mode}" != setup ]]; then
       return 1
     fi
-    if [[ "${mode}" == all ]]; then
-      cont="./larcerto.sh all --from ${step}"
-    elif [[ "${mode}" == setup ]]; then
+    if [[ "${mode}" == setup ]]; then
       cont="./larcerto.sh install --from ${step}"
     elif [[ "${mode}" == up ]]; then
       cont="./larcerto.sh up --from ${step}"
@@ -481,7 +478,7 @@ run_steps() {
       cont="./larcerto.sh start-app"
     fi
     # prechecks falhou: quase sempre e um resto do Kolla quebrado; continuar do clean-kolla limpa antes
-    [[ "${step}" == prechecks && ( "${mode}" == all || "${mode}" == setup ) ]] && cont="${cont% prechecks} clean-kolla"
+    [[ "${step}" == prechecks && "${mode}" == setup ]] && cont="${cont% prechecks} clean-kolla"
     fail_block "${n}" "${total}" "${step}" "${rc}" "${hint}" "${cont}"
     return "${rc}"
   done
@@ -511,7 +508,7 @@ install_app() {
   resumo_sucesso
 }
 
-# phase_run <comando> <modo> <nome da lista de etapas> [--from <etapa>]: install, up e all.
+# phase_run <comando> <modo> <nome da lista de etapas> [--from <etapa>]: install e up.
 # Cada um valida o --from contra a propria lista (o nome antigo vira o novo pelo from_alias).
 phase_run() {
   local cmd="$1" mode="$2" list="$3"
@@ -529,7 +526,7 @@ phase_run() {
     return 1
   fi
   MODE=install
-  # os containers do Kolla so existem depois do deploy: o prereqs do install/all nao os exige
+  # os containers do Kolla so existem depois do deploy: o prereqs do install nao os exige
   PREREQS_NEED_KOLLA=0
   run_steps "${mode}" "${from}" "${phase_steps[@]}"
 }
@@ -544,12 +541,6 @@ run_install() {
 
 run_up() {
   phase_run up up UP_STEPS "$@"
-  resumo_sucesso
-  echo "Painel: https://${CERT_CLOUD_FQDN}"
-}
-
-run_all() {
-  phase_run all all ALL_STEPS "$@"
   resumo_sucesso
   echo "Painel: https://${CERT_CLOUD_FQDN}"
 }
@@ -768,7 +759,7 @@ clear_network() {
 CLEAR_COLECOES=(ansible.netcommon ansible.posix ansible.utils community.crypto community.general
   community.docker containers.podman openstack.kolla)
 
-# Venv, colecoes do Ansible, Terraform e providers: o que o all baixa e constroi. Vem depois da etapa
+# Venv, colecoes do Ansible, Terraform e providers: o que o install baixa e constroi. Vem depois da etapa
 # kolla, que precisa do venv.
 # Apaga um caminho do lab. O kolla-ansible roda como root com as colecoes da home do usuario, e o
 # Python deixava __pycache__ de root la dentro: se o rm comum falhar, repete como root no mesmo caminho.
@@ -891,5 +882,5 @@ clear_all() {
   [[ "${rc}" -eq 0 ]] || return "${rc}"
   s=$((SECONDS - TIMER_T0))
   printf 'Tudo apagado em %dmin%02ds\n' $((s / 60)) $((s % 60))
-  echo "Para subir de novo: ./larcerto.sh all"
+  echo "Para subir de novo: ./larcerto.sh install e depois ./larcerto.sh up"
 }

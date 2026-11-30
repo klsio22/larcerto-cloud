@@ -26,12 +26,12 @@ cmd_prep() {
   cmd_dummy0
   cmd_fix_ovs
   echo
-  echo "Prep OK. Fluxo: bootstrap-servers → prechecks → deploy → post-deploy (ou tudo: ./larcerto.sh all)"
+  echo "Prep OK. Fluxo: bootstrap-servers → prechecks → deploy → post-deploy (ou tudo: ./larcerto.sh install e depois ./larcerto.sh up)"
   echo "  ./larcerto.sh bootstrap-servers"
   echo "  ./larcerto.sh prechecks"
   echo "  ./larcerto.sh deploy"
   echo "  ./larcerto.sh post-deploy"
-  echo "(deploy/all/post-deploy ja aplicam fix-wired no fim)"
+  echo "(deploy/up/post-deploy ja aplicam fix-wired no fim)"
 }
 
 

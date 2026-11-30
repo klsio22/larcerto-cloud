@@ -3,7 +3,7 @@
 #   rede externa public, flavor ds1G, imagem ubuntu-22.04, projeto larcerto,
 #   grupo devops + usuario devops1 (member) e quotas.
 # Gera cloud/secrets/clouds.yaml (fora do git) para o Terraform/CLI como devops1.
-# Uso: ./cloud/project.sh (ou a etapa project do ./larcerto.sh all / install-app)
+# Uso: ./cloud/project.sh (ou a etapa project do ./larcerto.sh up / install-app)
 set -euo pipefail
 
 CLOUD_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -58,7 +58,7 @@ if [[ ! -f "${OS_CLIENT_CONFIG_FILE}" ]]; then
 fi
 if [[ ! -r "${OS_CLIENT_CONFIG_FILE}" ]]; then
   echo "Erro: sem permissao para ler ${OS_CLIENT_CONFIG_FILE} (o post-deploy gravou como root)." >&2
-  echo "Rode ./larcerto.sh all --from project: ele devolve o arquivo ao seu usuario." >&2
+  echo "Rode ./larcerto.sh up --from project: ele devolve o arquivo ao seu usuario." >&2
   exit 1
 fi
 

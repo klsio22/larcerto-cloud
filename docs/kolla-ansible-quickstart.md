@@ -109,12 +109,13 @@ Este projeto ja inclui inventario (`all-in-one`) e config (`kolla-config/`).
 Para usar exatamente essa estrutura:
 
 ```bash
-./larcerto.sh all
+./larcerto.sh install
+./larcerto.sh up
 ```
 
-Esse comando sobe o projeto inteiro (OpenStack, nuvem, app e HTTPS do Horizon) e continua de uma etapa com `./larcerto.sh all --from <etapa>`. Numa máquina nova ele também cria o venv e roda o `bootstrap-servers`; numa máquina já preparada, pula os dois (o `bootstrap-servers` reinicia o Docker). Antes, uma vez: a linha `sudo apt install` do venv.
+Esses dois comandos sobem o projeto inteiro (OpenStack, nuvem, app e HTTPS do Horizon) e continuam de uma etapa com `--from <etapa>` (`./larcerto.sh install --from <etapa>` ou `./larcerto.sh up --from <etapa>`). Numa máquina nova o `install` também cria o venv e roda o `bootstrap-servers`; numa máquina já preparada, pula os dois (o `bootstrap-servers` reinicia o Docker). Antes, uma vez: a linha `sudo apt install` do venv.
 
-O `all` é o `./larcerto.sh install` (instala, configura e baixa as imagens com o `kolla-ansible pull`) seguido do `./larcerto.sh up` (`deploy`, `post-deploy`, VMs e HTTPS); dá para rodar um de cada vez.
+O `./larcerto.sh install` instala, configura e baixa as imagens com o `kolla-ansible pull`; o `./larcerto.sh up` faz o `deploy`, o `post-deploy`, as VMs e o HTTPS. Rode nessa ordem; dá para rodar um de cada vez.
 
 Só o OpenStack, em etapas:
 

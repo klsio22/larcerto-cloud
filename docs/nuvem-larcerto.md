@@ -38,7 +38,7 @@ Cada VM tem um floating IP da `public` (pool `.100–.199`). O `db` só aceita a
 |-------|---------|------------|
 | Cliente OpenStack no venv | `./larcerto.sh venv` (ou `~/venvs/kolla/bin/pip install python-openstackclient`) | só o venv, não o sistema |
 | Terraform | binário em `~/.local/bin/terraform` (releases.hashicorp.com) | sem apt |
-| Chave SSH do lab | `~/.ssh/larcerto_ed25519`, criada pelo `all`/`install-app` se não existir (`ssh-keygen -t ed25519 -N '' -C larcerto-lab`) | a `id_ed25519` pessoal não é usada |
+| Chave SSH do lab | `~/.ssh/larcerto_ed25519`, criada pelo `install`/`install-app` se não existir (`ssh-keygen -t ed25519 -N '' -C larcerto-lab`) | a `id_ed25519` pessoal não é usada |
 | Senha do banco | `ansible/group_vars/all/secrets.yml`: o `install-app` cria (copia o `DB_PASSWORD` de `app/.env` ou sorteia uma senha); à mão: `cp ansible/group_vars/all/secrets.yml.example ansible/group_vars/all/secrets.yml` e editar | fora do git |
 | `dig` | já vem no `bind9-dnsutils`/`dnsutils` | só para conferir |
 
@@ -79,11 +79,11 @@ procura em:
 | --------- | ----- |
 | Brave / Chrome / Chromium nativos | `~/.pki/nssdb` |
 | Brave / Chrome / Chromium em flatpak | `~/.var/app/<app>/data/pki/nssdb` |
-| Firefox nativo, flatpak ou snap | `cert9.db` de cada perfil |
+| Firefox nativo (`~/.mozilla` ou `~/.config/mozilla`), flatpak ou snap | `cert9.db` de cada perfil |
 
 Depois **feche o navegador por completo** (todas as janelas, não só a aba) e abra de novo: ele só lê a
 CA ao iniciar. A CA é reaproveitada a cada recriação das VMs (`recreate-app`), então isso é feito
-uma vez por CA: de novo só quando o projeto sobe do zero (`clear-all` + `all`), que cria uma CA nova.
+uma vez por CA: de novo só quando o projeto sobe do zero (`clear-all`, depois `install` e `up`), que cria uma CA nova.
 
 Manual, se preferir: Configurações → Certificados → Autoridades → Importar
 `ansible/files/pki/ca.crt` → "confiar para identificar sites".
@@ -257,8 +257,7 @@ resolvectl query larcerto.com.br        # o host resolve pela VM dns? (floating 
 
 | Situação | Comando |
 |----------|---------|
-| Subir o projeto inteiro (do zero ou continuar) | `./larcerto.sh all` (ou `--from <etapa>`) |
-| Instalar antes e subir depois (o `all` em duas partes) | `./larcerto.sh install` e depois `./larcerto.sh up` (cada um aceita `--from <etapa>`) |
+| Subir o projeto inteiro (do zero ou continuar) | `./larcerto.sh install` e depois `./larcerto.sh up` (cada um aceita `--from <etapa>`) |
 | Depois de um reboot ou de `stop` | `./larcerto.sh start-app` |
 | Parar tudo (não volta no boot) | `./larcerto.sh stop` |
 | Recriar as VMs da app (demonstração do REQ25) | `./larcerto.sh recreate-app` |

@@ -98,7 +98,7 @@ cert_status() {
   local agora rc=0 faltam=0 f saida ip fp_local fp_servido
   for f in "${CERT_CA}" "${CERT_LEAF}"; do
     if [[ ! -f "${f}" ]]; then
-      echo "Falta: ${f}: a CA nasce na etapa infra. Termine o ./larcerto.sh all (ou ./larcerto.sh install-app) e rode de novo." >&2
+      echo "Falta: ${f}: a CA nasce na etapa infra. Termine o ./larcerto.sh up (ou ./larcerto.sh install-app) e rode de novo." >&2
       faltam=1
     fi
   done
@@ -204,7 +204,7 @@ cert_exige_hosts() {
 # Renovar sem a CA guardada faria a VM criar outra CA sem aviso: so o --new-ca pode fazer isso.
 cert_exige_ca() {
   if [[ ! -f "${CERT_PKI_DIR}/ca.key" ]]; then
-    echo "Falta: ${CERT_PKI_DIR}/ca.key: a CA nasce na etapa infra. Termine o ./larcerto.sh all (ou ./larcerto.sh install-app) e rode de novo." >&2
+    echo "Falta: ${CERT_PKI_DIR}/ca.key: a CA nasce na etapa infra. Termine o ./larcerto.sh up (ou ./larcerto.sh install-app) e rode de novo." >&2
     echo "Sem a CA guardada, a VM ca criaria outra CA sem aviso. Para trocar a CA de propósito: cert renew --new-ca" >&2
     return 1
   fi
@@ -279,13 +279,14 @@ cert_renew() {
 }
 
 
-# Bancos NSS do usuario: Firefox (nativo, flatpak, snap), ~/.pki/nssdb (Brave/Chromium nativos) e
+# Bancos NSS do usuario: Firefox (nativo em ~/.mozilla ou ~/.config/mozilla, flatpak, snap), ~/.pki/nssdb (Brave/Chromium nativos) e
 # <app>/data/pki/nssdb dos Chromium em flatpak (ex.: com.brave.Browser), que nao leem o ~/.pki do host.
 cert_bancos_nss() {
   local d
   CERT_BANCOS=()
   shopt -s nullglob
-  for d in "${HOME}"/.mozilla/firefox/*/ "${HOME}"/.var/app/org.mozilla.firefox/.mozilla/firefox/*/ \
+  for d in "${HOME}"/.mozilla/firefox/*/ "${HOME}"/.config/mozilla/firefox/*/ \
+    "${HOME}"/.var/app/org.mozilla.firefox/.mozilla/firefox/*/ \
     "${HOME}"/snap/firefox/common/.mozilla/firefox/*/ "${HOME}"/.pki/nssdb/ \
     "${HOME}"/.var/app/*/data/pki/nssdb/; do
     if [[ -f "${d}cert9.db" ]]; then
@@ -334,7 +335,7 @@ cert_trust() {
     return 1
   fi
   if [[ ! -f "${CERT_CA}" ]]; then
-    echo "Falta: ${CERT_CA}: a CA nasce na etapa infra. Termine o ./larcerto.sh all (ou ./larcerto.sh install-app) e rode de novo." >&2
+    echo "Falta: ${CERT_CA}: a CA nasce na etapa infra. Termine o ./larcerto.sh up (ou ./larcerto.sh install-app) e rode de novo." >&2
     return 1
   fi
 

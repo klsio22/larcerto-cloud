@@ -55,11 +55,6 @@ Comandos:
                  (etapas: ready deploy post-deploy start project terraform infra app dns-host checks
                   cert-cloud deploy-https https-cloud)
                  ready so confere o install: se faltar algo, para antes do deploy e diz para rodar o install
-  all            O install seguido do up: sobe o projeto inteiro, sem apagar dados [--from <etapa>]
-                 (etapas: venv prereqs prep bootstrap-servers clean-kolla prechecks pull ready deploy
-                  post-deploy start project terraform infra app dns-host checks cert-cloud deploy-https
-                  https-cloud)
-                 Continuar de uma etapa: ./larcerto.sh all --from <etapa>
   install-app    Confere pre-requisitos e sobe nuvem + app em sequencia [--from <etapa>]
                  (etapas: prereqs start project terraform infra app dns-host checks)
   start-app      Religa uma instalacao existente (VMs SHUTOFF, dns-host, checks)
@@ -75,7 +70,7 @@ Comandos:
                         dummy0 e dummy1, o venv, as colecoes do Ansible do Kolla, o Terraform e os providers
                  --keep-images: pula as etapas images e tools (imagens, venv, colecoes, Terraform ficam)
                  ficam: os arquivos do repositorio, os pacotes do sistema (apt) e a sua chave SSH pessoal
-                 Para subir de novo: ./larcerto.sh all (ou install e depois up)
+                 Para subir de novo: ./larcerto.sh install e depois ./larcerto.sh up
   vms            VMs do projeto larcerto: status, IP privado, floating IP e linha de ssh (so leitura)
   cert           Certificado da LarCerto: status (padrão) | renew [--new-ca [--yes]] | trust | cloud
                  status: validade e se o web (e o Horizon) serve o mesmo certificado
@@ -124,7 +119,9 @@ case "${ACTION}" in
   dns-host) cmd_dns_host "$@" ;;
   install) run_install "$@" ;;
   up) run_up "$@" ;;
-  all) run_all "$@" ;;
+  all)
+    echo "O all foi removido: rode ./larcerto.sh install e depois ./larcerto.sh up" >&2
+    exit 1 ;;
   install-app) install_app "$@" ;;
   start-app) start_app "$@" ;;
   recreate-app) recreate_app "$@" ;;

@@ -1,10 +1,10 @@
 # Erros prováveis e o que fazer
 
-Referência dos erros que apareceram ao subir o lab com `./larcerto.sh all`, com a mensagem como ela
+Referência dos erros que apareceram ao subir o lab com `./larcerto.sh install` e `./larcerto.sh up`, com a mensagem como ela
 aparece no terminal, a causa e a saída. Procure pelo trecho da mensagem (Ctrl+F).
 
-Regra geral: quando uma etapa falha, o `all` imprime `FALHOU na etapa n/18 (<etapa>)` e o comando para
-continuar, `./larcerto.sh all --from <etapa>`. Corrija a causa e rode esse comando: as etapas já feitas
+Regra geral: quando uma etapa falha, o `install` ou o `up` imprime `FALHOU na etapa n/<total> (<etapa>)` e o comando para
+continuar, `./larcerto.sh install --from <etapa>` ou `./larcerto.sh up --from <etapa>`, conforme a fase. Corrija a causa e rode esse comando: as etapas já feitas
 não se repetem, e as do Kolla, do Terraform e do Ansible podem ser repetidas sem estrago.
 
 Comandos com `sudo` ficam com você: o `larcerto.sh` nunca instala pacotes do sistema.
@@ -14,11 +14,11 @@ Comandos com `sudo` ficam com você: o `larcerto.sh` nunca instala pacotes do si
 - **Não rode `docker system prune -a`, `docker image prune -a` ou `docker rmi -f` com o lab instalado.**
   Sem as imagens, os containers do Kolla não religam (ver [Kolla quebrado](#kolla-quebrado-containers-sem-imagem)).
 - **Não rode o `./larcerto.sh bootstrap-servers` com a nuvem no ar.** Ele reescreve o
-  `/etc/docker/daemon.json` e reinicia o Docker. O `all` só o roda quando o host ainda não foi preparado.
+  `/etc/docker/daemon.json` e reinicia o Docker. O `install` só o roda quando o host ainda não foi preparado.
 - **Para só religar uma instalação** (depois de um reboot ou de `./larcerto.sh stop`), use
-  `./larcerto.sh start-app`, e não o `all`: repetir o `all` com a nuvem no ar corta a rede das VMs até o
+  `./larcerto.sh start-app`, e não o `up`: repetir o `up` com a nuvem no ar corta a rede das VMs até o
   `deploy` recriar o OVS.
-- **Instale os pacotes do sistema uma vez**, antes do primeiro `all`:
+- **Instale os pacotes do sistema uma vez**, antes do primeiro `install`:
 
   ```bash
   sudo apt install python3-venv python3-dev git gcc libffi-dev libssl-dev libdbus-glib-1-dev libnss3-tools
@@ -30,7 +30,7 @@ Comandos com `sudo` ficam com você: o `larcerto.sh` nunca instala pacotes do si
    linhas `fatal:`, `FAILED!`, `[ERROR]` ou `Error:`. Para guardar tudo e procurar depois:
 
    ```bash
-   ./larcerto.sh install 2>&1 | tee /tmp/larcerto.log    # ou up / all / clear-all
+   ./larcerto.sh install 2>&1 | tee /tmp/larcerto.log    # ou up / clear-all
    grep -nE 'fatal:|FAILED!|\[ERROR\]|Error:' -A6 /tmp/larcerto.log | tail -40
    ```
 
@@ -55,7 +55,7 @@ Nada resolveu? Recomece do zero sem baixar as imagens de novo:
 
 ## Resumo
 
-| Mensagem (trecho) | Etapa | O `all` resolve sozinho? | Seção |
+| Mensagem (trecho) | Etapa | O `install`/`up` resolve sozinho? | Seção |
 | ----------------- | ----- | ------------------------ | ----- |
 | `Falta no sistema: ...` | `venv` | não: `sudo apt install` | [Pacotes do sistema](#pacotes-do-sistema-faltando) |
 | `o hostname '...' resolve para '127.0.1.1'` | `prechecks` | sim (`bootstrap-servers`) | [Hostname](#hostname-resolvendo-para-127011) |
@@ -71,15 +71,15 @@ Nada resolveu? Recomece do zero sem baixar as imagens de novo:
 | `WARNING: IPv4 forwarding is disabled` | várias | não é erro | [Avisos normais](#avisos-normais-não-são-erro) |
 | `Refresh cell cache in nova scheduler` + `kill: Permission denied` | `deploy` | não: repetir ou sinal à mão | [Cache de células do Nova](#cache-de-células-do-nova-kill-permission-denied) |
 | `Unable to bind to port: Cannot assign requested address` (`nova_libvirt` `Exited (6)`) | depois de reboot | não: `./larcerto.sh start` | [Reboot](#depois-de-um-reboot-nova_libvirt-parado) |
-| `Nao encontrei uma instalacao anterior` | `start-app` | não: terminar o `all` | [Reboot](#depois-de-um-reboot-nova_libvirt-parado) |
+| `Nao encontrei uma instalacao anterior` | `start-app` | não: terminar o `up` | [Reboot](#depois-de-um-reboot-nova_libvirt-parado) |
 | `interface dummy1 does not support multicast` | `deploy` | não: `./larcerto.sh dummy0` | [Multicast da dummy1](#vip-não-sobe-multicast-da-dummy1) |
 | `Falta: certutil` | `cert trust` | não: `sudo apt install libnss3-tools` | [Certificado no navegador](#certificado-no-navegador) |
 | `Falta: .../ca.crt: a CA nasce na etapa nuvem` | `cert trust` | sim, ao terminar | [Certificado no navegador](#certificado-no-navegador) |
 | `Falta: chave SSH ... (so a privada existe)` | `prereqs` | não: refazer o `.pub` | [Chave SSH do lab](#chave-ssh-do-lab) |
 | `Falta: senha do banco em ansible/group_vars/all/secrets.yml` | `prereqs` | não: trocar `troque-esta-senha` | [Senha do banco](#senha-do-banco) |
 | `rm: cannot remove '.../.ansible/collections/.../__pycache__/...pyc': Permission denied` | `clear-all` (`tools`) | sim (versão nova: apaga como root) | [Coleções com arquivos de root](#clear-all-coleções-com-arquivos-de-root) |
-| `PermissionError: [Errno 13] Permission denied: '.../.ansible/collections/.../__pycache__'` | `all` / `venv` (`install-deps`) | sim (versão nova: devolve as coleções ao usuário) | [Coleções com arquivos de root](#clear-all-coleções-com-arquivos-de-root) |
-| `Erro: a API do OpenStack nao respondeu em 60s` logo depois do `post-deploy` (`Cloud kolla-admin was not found`) | `all` (`project`) | sim (versão nova: devolve o `clouds.yaml` ao usuário) | [`clouds.yaml` de root](#project-cloudsyaml-de-root) |
+| `PermissionError: [Errno 13] Permission denied: '.../.ansible/collections/.../__pycache__'` | `install` (`venv`, `install-deps`) | sim (versão nova: devolve as coleções ao usuário) | [Coleções com arquivos de root](#clear-all-coleções-com-arquivos-de-root) |
+| `Erro: a API do OpenStack nao respondeu em 60s` logo depois do `post-deploy` (`Cloud kolla-admin was not found`) | `up` (`project`) | sim (versão nova: devolve o `clouds.yaml` ao usuário) | [`clouds.yaml` de root](#project-cloudsyaml-de-root) |
 
 ## Pacotes do sistema faltando
 
@@ -89,7 +89,7 @@ Instale (uma vez) e rode de novo: sudo apt install ...
 ```
 
 - **Causa:** o `venv` precisa de pacotes do sistema para criar o ambiente do Kolla.
-- **O que fazer:** rode a linha `sudo apt install ...` que ele mostrou e depois `./larcerto.sh all --from venv`.
+- **O que fazer:** rode a linha `sudo apt install ...` que ele mostrou e depois `./larcerto.sh install --from venv`.
 
 ## Hostname resolvendo para 127.0.1.1
 
@@ -100,9 +100,9 @@ Erro: o hostname '<nome>' resolve para '127.0.1.1', mas o Kolla exige so o IP da
 Ou, no `prechecks` do RabbitMQ: `Hostname has to resolve uniquely to the IP address of api_interface`.
 
 - **Causa:** o Ubuntu põe `127.0.1.1 <nome>` no `/etc/hosts`; o Kolla exige o IP da `dummy1`.
-- **O que fazer:** o `all` resolve na etapa `bootstrap-servers`, que grava `10.99.0.1 <nome>` no
+- **O que fazer:** o `install` resolve na etapa `bootstrap-servers`, que grava `10.99.0.1 <nome>` no
   `/etc/hosts`. Se você rodou as etapas à mão: `./larcerto.sh bootstrap-servers` e depois
-  `./larcerto.sh all --from prechecks`.
+  `./larcerto.sh install --from prechecks`.
 - **Conferir:** `getent ahostsv4 "$(hostname)"` deve mostrar só `10.99.0.1`.
 
 ## Kolla quebrado: containers sem imagem
@@ -152,7 +152,7 @@ fatal: ... "path": "/var/run/libvirt/libvirt-sock" ...
   ```bash
   sudo rm -f /var/run/libvirt/libvirt-sock /var/run/libvirt/libvirt-sock-ro /var/run/libvirt/libvirt-admin-sock \
              /var/run/libvirt/virtlogd-sock /var/run/libvirt/virtlogd-admin-sock
-  ./larcerto.sh all --from prechecks
+  ./larcerto.sh install --from prechecks
   ```
 
   O `deploy` recria os sockets quando o novo `nova_libvirt` sobe.
@@ -172,12 +172,12 @@ fatal: ... "cmd": "kill -HUP `docker inspect -f '{{ .State.Pid }}' nova_schedule
   - O `larcerto.sh` vira root por dois caminhos: pelo `sudo`, quando ele já está liberado (você digitou a
     senha há poucos minutos), ou por um container `alpine` privilegiado, que é `unconfined`. Só o
     primeiro falha; por isso o erro vai e volta.
-- **O que fazer:** rode o `all` num **terminal fora do VS Code** (o Terminal do sistema), ou esqueça a
+- **O que fazer:** rode o `up` num **terminal fora do VS Code** (o Terminal do sistema), ou esqueça a
   senha do `sudo` antes:
 
   ```bash
   sudo -k
-  ./larcerto.sh all --from deploy
+  ./larcerto.sh up --from deploy
   ```
 
 - **Conferir o rótulo do terminal:** `cat /proc/$$/attr/current` mostra `vscode (unconfined)` no terminal
@@ -192,7 +192,7 @@ docker ps -a: nova_libvirt   Exited (6)
 libvirtd.log: Unable to bind to port: Cannot assign requested address
 ```
 
-E, se você rodar o `all` em seguida, o `prechecks` para em `Checking that host libvirt is not running`.
+E, se você rodar o `install` em seguida, o `prechecks` para em `Checking that host libvirt is not running`.
 
 - **Causa:** as interfaces `dummy0` e `dummy1` somem no reboot, e o systemd sobe os containers do Kolla
   sozinho no boot (`kolla-*-container.service`), antes do `./larcerto.sh start`. O `nova_libvirt` tenta
@@ -205,10 +205,10 @@ E, se você rodar o `all` em seguida, o `prechecks` para em `Checking that host 
 
     ```bash
     ./larcerto.sh start               # recria as dummy e religa os servicos kolla-*
-    ./larcerto.sh all --from deploy   # termina o OpenStack e sobe a app
+    ./larcerto.sh up --from deploy   # termina o OpenStack e sobe a app
     ```
 
-  - Não rode o `all` desde o começo com a nuvem no ar: o `prechecks` foi feito para antes do `deploy` e
+  - Não rode o `install` desde o começo com a nuvem no ar: o `prechecks` foi feito para antes do `deploy` e
     tropeça nos serviços que já estão rodando (porta `8000` do Heat, sockets do libvirt).
 - **Se o `nova_libvirt` continuar `Exited`:** `docker start nova_libvirt`.
 
@@ -220,17 +220,17 @@ docker logs keepalived: interface dummy1 does not support multicast
 
 - **Causa:** a `dummy1` nasce sem a flag `MULTICAST`, e o keepalived anuncia o VIP por VRRP multicast.
 - **O que fazer:** `./larcerto.sh dummy0` (liga o multicast e reinicia o keepalived) e depois
-  `./larcerto.sh all --from deploy`.
+  `./larcerto.sh up --from deploy`.
 
 ## Certificado no navegador
 
 ```
 Falta: certutil -> sudo apt install libnss3-tools
-Falta: .../ansible/files/pki/ca.crt: a CA nasce na etapa infra. Termine o ./larcerto.sh all (ou ./larcerto.sh install-app) e rode de novo.
+Falta: .../ansible/files/pki/ca.crt: a CA nasce na etapa infra. Termine o ./larcerto.sh up (ou ./larcerto.sh install-app) e rode de novo.
 ```
 
 - **`certutil` faltando:** `sudo apt install libnss3-tools` e de novo `./larcerto.sh cert trust`.
-- **`ca.crt` faltando:** a CA LarCerto só existe depois da etapa `infra`. Termine o `all` e rode o
+- **`ca.crt` faltando:** a CA LarCerto só existe depois da etapa `infra`. Termine o `up` e rode o
   `cert trust` por último, com o navegador fechado.
 
 ## Avisos normais (não são erro)
@@ -241,7 +241,7 @@ Falta: .../ansible/files/pki/ca.crt: a CA nasce na etapa infra. Termine o ./larc
 - **`WARNING: IPv4 forwarding is disabled. Networking will not work.`:** sem `sudo` liberado, o
   `larcerto.sh` vira root por um container `alpine` descartável, e o Docker avisa que esse container não
   terá rede (`"ip-forward": false`, gravado pelo Kolla). Esse container não precisa de rede.
-- **`pulado: host ja preparado para o Kolla`:** o `all` viu que o Docker e o hostname já estão certos e
+- **`pulado: host ja preparado para o Kolla`:** o `install` viu que o Docker e o hostname já estão certos e
   não rodou o `bootstrap-servers`.
 - **`clean-kolla: nada a limpar`:** não havia Kolla quebrado.
 
@@ -269,7 +269,7 @@ Falta: chave SSH /home/<voce>/.ssh/larcerto_ed25519.pub (so a privada existe) ->
 
 - **Causa:** o `prereqs` cria o par `~/.ssh/larcerto_ed25519` sozinho quando nenhum dos dois existe, mas não
   sobrescreve uma chave que já existe. Aqui só a privada ficou (ou só o `.pub`).
-- **O que fazer:** rode o comando que ele mostrou (refaz o `.pub` a partir da privada) e o `./larcerto.sh all --from prereqs`.
+- **O que fazer:** rode o comando que ele mostrou (refaz o `.pub` a partir da privada) e o `./larcerto.sh install --from prereqs`.
   Se só o `.pub` existe, apague-o e rode de novo: o par é criado. A chave pessoal `~/.ssh/id_ed25519` não entra nisso.
 
 ## Senha do banco
@@ -280,7 +280,7 @@ Falta: senha do banco em ansible/group_vars/all/secrets.yml -> cp ansible/group_
 
 - **Causa:** o `secrets.yml` existe, mas ainda tem a senha de exemplo `troque-esta-senha` (e não há `app/.env`
   para copiar). Sem o arquivo, o `prereqs` cria um com senha aleatória (`secrets.yml criado com senha aleatoria`).
-- **O que fazer:** troque a senha no `secrets.yml`, ou apague o arquivo e rode o `./larcerto.sh all --from prereqs`.
+- **O que fazer:** troque a senha no `secrets.yml`, ou apague o arquivo e rode o `./larcerto.sh install --from prereqs`.
 
 ## `clear-all`: coleções com arquivos de root
 
@@ -290,7 +290,7 @@ rm: cannot remove '/home/<voce>/.ansible/collections/ansible_collections/ansible
 FALHOU na etapa 12/13 (ferramentas), codigo 1
 ```
 
-O mesmo resto quebra o `all` na etapa do venv, quando o `kolla-ansible install-deps` tenta reinstalar
+O mesmo resto quebra o `install` na etapa do venv, quando o `kolla-ansible install-deps` tenta reinstalar
 a coleção:
 
 ```
@@ -301,7 +301,7 @@ Installing 'ansible.utils:6.1.1' to '/home/<voce>/.ansible/collections/ansible_c
 - **Causa:** o `kolla-ansible` roda como root (pelo `sudo` ou pelo Docker com `nsenter`) usando as
   coleções do Ansible da sua home. Antes, o Python gravava `__pycache__` de root dentro delas
   (`ansible/utils` e `community/general`), e o seu usuário não consegue apagar esses arquivos.
-- **O que fazer:** rode de novo o comando que falhou (`./larcerto.sh clear-all --yes` ou `./larcerto.sh all`).
+- **O que fazer:** rode de novo o comando que falhou (`./larcerto.sh clear-all --yes` ou o `install`/`up` que falhou).
   A versão atual resolve sozinha: o `clear-all` repete o `rm` como root só nesse caminho
   (`sem permissao em ...: apagando como root`), e o venv devolve `~/.ansible/collections` ao seu usuário
   antes do `install-deps` (`colecoes com arquivos de root em ...: devolvendo ao usuario ...`). O
@@ -324,7 +324,7 @@ FALHOU na etapa 10/18 (project), codigo 1
   responde `Cloud kolla-admin was not found`. O `post-deploy` do Kolla roda como root e grava o
   `clouds.yaml` e os `*-openrc*.sh` com dono root e modo `0600` (dono = quem roda o Ansible). Para
   conferir sem abrir o arquivo: `ls -l kolla-config/clouds.yaml` mostra `root root`.
-- **O que fazer:** `./larcerto.sh up --from project` (ou `./larcerto.sh all --from project`, se você rodou o `all`; o nome antigo `projeto` ainda funciona, com aviso). A versão atual devolve ao seu usuário os arquivos
+- **O que fazer:** `./larcerto.sh up --from project` (o nome antigo `projeto` ainda funciona, com aviso). A versão atual devolve ao seu usuário os arquivos
   que ele não lê (`clouds.yaml/openrc de root em ...: devolvendo ao usuario ...`), no fim do `post-deploy`
   e no começo da etapa `project`. O modo `0600` fica. Se a API realmente estiver fora do ar, o erro agora
   mostra a última mensagem do cliente (`Ultimo erro do openstack: ...`).
