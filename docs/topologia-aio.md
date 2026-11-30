@@ -46,7 +46,7 @@ rede: a externa é sempre a `dummy0`. O `fix-wired` só age se `network_interfac
 | Módulo | Foco | Passo neste lab |
 |--------|------|-----------------|
 | 06 | Implantar nuvem privada | Preparar host, `dummy0`, `larcerto.sh` Kolla (bootstrap-servers → deploy) |
-| 07 | Projeto e instâncias via Horizon | REQ13–REQ15: projeto `larcerto` (`cloud/projeto.sh`) e VMs (Terraform); Horizon para mostrar no vídeo |
+| 07 | Projeto e instâncias via Horizon | REQ13–REQ15: projeto `larcerto` (`cloud/project.sh`) e VMs (Terraform); Horizon para mostrar no vídeo |
 | 08 | CLI OpenStack | Alternativa ao Horizon para imagens/flavors/instâncias |
 | 09–10 | Terraform / Ansible | `terraform/` cria as 4 VMs, `ansible/` configura dns → ca → db → web (REQ25, usado também no Trabalho 1) |
 
@@ -56,7 +56,7 @@ rede: a externa é sempre a `dummy0`. O `fix-wired` só age se `network_interfac
 2. Conferir a faixa do VIP livre no host: `ip route | grep '10\.99\.0\.'` vazio antes do primeiro `prep` (VPN ou rede da faculdade na mesma faixa colidiria; depois do `prep` aparece a `dummy1`).
 3. Revisar [`../kolla-config/globals.yml`](../kolla-config/globals.yml): `dummy1`, `dummy0`, VIP.
 4. Máquina nova: nada a mais; o `all` roda o `bootstrap-servers` quando o host ainda não foi preparado.
-5. Subir tudo: `./larcerto.sh all` (venv → prep → bootstrap-servers → limpa-kolla → Kolla → projeto → Terraform → Ansible → HTTPS do Horizon;
+5. Subir tudo: `./larcerto.sh all` (venv → prereqs → prep → bootstrap-servers → clean-kolla → prechecks → pull → ready → deploy → post-deploy → start → project → Terraform → Ansible → HTTPS do Horizon; o `all` é o `./larcerto.sh install` seguido do `./larcerto.sh up`, que também rodam separados;
    continuar de uma etapa com `--from <etapa>`). O passo `prereqs` avisa se falta o cliente
    `openstack` no venv.
 6. Abrir: `https://larcerto.com.br` (app) e `https://cloud.larcerto.com.br` (Horizon), com a CA

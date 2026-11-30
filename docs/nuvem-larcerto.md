@@ -38,8 +38,8 @@ Cada VM tem um floating IP da `public` (pool `.100–.199`). O `db` só aceita a
 |-------|---------|------------|
 | Cliente OpenStack no venv | `./larcerto.sh venv` (ou `~/venvs/kolla/bin/pip install python-openstackclient`) | só o venv, não o sistema |
 | Terraform | binário em `~/.local/bin/terraform` (releases.hashicorp.com) | sem apt |
-| Chave SSH | `ssh-keygen -t ed25519` (se não existir `~/.ssh/id_ed25519`) | |
-| Senha do banco | `cp ansible/group_vars/all/secrets.yml.example ansible/group_vars/all/secrets.yml` e editar | fora do git; com a app local criada (`app/.env`), o `install-app` copia o `DB_PASSWORD` |
+| Chave SSH do lab | `~/.ssh/larcerto_ed25519`, criada pelo `all`/`install-app` se não existir (`ssh-keygen -t ed25519 -N '' -C larcerto-lab`) | a `id_ed25519` pessoal não é usada |
+| Senha do banco | `ansible/group_vars/all/secrets.yml`: o `install-app` cria (copia o `DB_PASSWORD` de `app/.env` ou sorteia uma senha); à mão: `cp ansible/group_vars/all/secrets.yml.example ansible/group_vars/all/secrets.yml` e editar | fora do git |
 | `dig` | já vem no `bind9-dnsutils`/`dnsutils` | só para conferir |
 
 ## Subir tudo
@@ -55,7 +55,7 @@ Passos manuais (o que o `install-app` roda, na mesma ordem):
 
 ```bash
 ./larcerto.sh start                 # Kolla + ext-net (br-ex 172.24.4.1 + NAT) + fix-wired
-./cloud/projeto.sh             # admin: public, ds1G, ubuntu-22.04, projeto larcerto, devops1
+./cloud/project.sh             # admin: public, ds1G, ubuntu-22.04, projeto larcerto, devops1
 export OS_CLIENT_CONFIG_FILE=$PWD/cloud/secrets/clouds.yaml OS_CLOUD=larcerto-devops1
 cd terraform && terraform init && terraform apply     # 4 VMs + inventory/hosts.ini
 cd ../ansible && ~/venvs/kolla/bin/ansible-playbook site.yml  # dns, ca, db, web
@@ -142,7 +142,7 @@ pelo Terraform):
 
 ```bash
 grep ansible_host ansible/inventory/hosts.ini   # dns, ca, db, web e o IP de cada uma
-ssh -i ~/.ssh/id_ed25519 ubuntu@<floating-ip>           # ex.: o da web
+ssh -i ~/.ssh/larcerto_ed25519 ubuntu@<floating-ip>     # ex.: o da web
 ```
 
 Depois de recriar as VMs os IPs e as chaves de host mudam: se o `ssh` reclamar da chave, rode
@@ -239,7 +239,7 @@ docker ps --format '{{.Names}}\t{{.Status}}' | sort   # containers do Kolla
 ### Dentro das VMs
 
 ```bash
-ssh -i ~/.ssh/id_ed25519 ubuntu@<floating-ip>       # a linha pronta sai no ./larcerto.sh vms
+ssh -i ~/.ssh/larcerto_ed25519 ubuntu@<floating-ip> # a linha pronta sai no ./larcerto.sh vms
 sudo /var/www/larcerto/run.sh ps                    # na VM web: estado da app
 sudo /var/www/larcerto/run.sh logs                  # na VM web: logs do Apache
 sudo /var/www/larcerto/run.sh db:console            # na VM web: cliente mariadb na VM db
@@ -258,6 +258,7 @@ resolvectl query larcerto.com.br        # o host resolve pela VM dns? (floating 
 | Situação | Comando |
 |----------|---------|
 | Subir o projeto inteiro (do zero ou continuar) | `./larcerto.sh all` (ou `--from <etapa>`) |
+| Instalar antes e subir depois (o `all` em duas partes) | `./larcerto.sh install` e depois `./larcerto.sh up` (cada um aceita `--from <etapa>`) |
 | Depois de um reboot ou de `stop` | `./larcerto.sh start-app` |
 | Parar tudo (não volta no boot) | `./larcerto.sh stop` |
 | Recriar as VMs da app (demonstração do REQ25) | `./larcerto.sh recreate-app` |
