@@ -8,10 +8,35 @@
     state: directory
     mode: "0755"
 
-- name: Chave do repositorio da MariaDB
+- name: Chave do repositorio da MariaDB, num temporario
   ansible.builtin.get_url:
     url: https://mariadb.org/mariadb_release_signing_key.pgp
+    dest: /root/mariadb-key.asc
+    mode: "0600"
+    force: true
+    timeout: 30
+  register: mariadb_key
+  retries: 5
+  delay: 10
+  until: mariadb_key is succeeded
+  changed_when: false
+
+- name: Conferir o fingerprint da chave da MariaDB (uma chave principal, a esperada)
+  ansible.builtin.command: gpg --show-keys --with-colons /root/mariadb-key.asc
+  register: mariadb_key_fpr
+  changed_when: false
+  failed_when: >-
+    mariadb_key_fpr.rc != 0 or
+    (mariadb_key_fpr.stdout_lines | select('match', '^pub:') | list | length) != 1 or
+    (mariadb_key_fpr.stdout_lines | select('match', '^fpr:') | map('split', ':') | map(attribute=9) | first | default('')) != mariadb_repo_fingerprint
+
+- name: Instalar a chave conferida em /etc/apt/keyrings
+  ansible.builtin.copy:
+    src: /root/mariadb-key.asc
     dest: /etc/apt/keyrings/mariadb-keyring.asc   # chave em ASCII: o apt so le assim com .asc
+    remote_src: true
+    owner: root
+    group: root
     mode: "0644"
 
 - name: Repositorio MariaDB 12.3 (o Ubuntu 22.04 so traz a 10.6)

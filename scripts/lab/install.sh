@@ -232,18 +232,33 @@ from_alias() {
   esac
 }
 
+tf_estado_privado() {
+  local f
+  for f in terraform.tfstate terraform.tfstate.backup; do
+    if [[ -f "${f}" ]]; then
+      chmod 600 "${f}"
+    fi
+  done
+}
+
 step_destroy() {
+  local rc=0
   cd "${SCRIPT_DIR}/terraform" || return 1
   export OS_CLIENT_CONFIG_FILE="${CLOUDS_YAML}" OS_CLOUD=larcerto-devops1
   "$(terraform_bin)" init
-  "$(terraform_bin)" destroy -auto-approve
+  (umask 077 && "$(terraform_bin)" destroy -auto-approve) || rc=$?
+  tf_estado_privado
+  return "${rc}"
 }
 
 step_terraform() {
+  local rc=0
   cd "${SCRIPT_DIR}/terraform" || return 1
   export OS_CLIENT_CONFIG_FILE="${CLOUDS_YAML}" OS_CLOUD=larcerto-devops1
   "$(terraform_bin)" init
-  "$(terraform_bin)" apply -auto-approve
+  (umask 077 && "$(terraform_bin)" apply -auto-approve) || rc=$?
+  tf_estado_privado
+  return "${rc}"
 }
 
 step_infra() {
@@ -777,7 +792,10 @@ clear_tools() {
   fi
   step "Ferramentas: venv, colecoes do Ansible, Terraform e providers"
   # VENV_DIR vem de VENV_PATH ou de ~/venvs/kolla; nunca apaga "", "/" ou o proprio HOME
-  if [[ -n "${VENV_DIR}" && "${VENV_DIR}" != / && "${VENV_DIR}" != "${HOME}" && -e "${VENV_DIR}" ]]; then
+  if [[ -n "${VENV_DIR}" && "${VENV_DIR}" != / && "${VENV_DIR}" != "${HOME}" && -e "${VENV_DIR}" \
+    && ! -f "${VENV_DIR}/pyvenv.cfg" ]]; then
+    echo "pulado: ${VENV_DIR} nao parece um venv (sem pyvenv.cfg)"
+  elif [[ -n "${VENV_DIR}" && -f "${VENV_DIR}/pyvenv.cfg" && "${VENV_DIR}" != / && "${VENV_DIR}" != "${HOME}" ]]; then
     clear_rm "${VENV_DIR}"
     echo "venv apagado: ${VENV_DIR}"
     fez=1
