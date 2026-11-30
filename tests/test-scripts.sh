@@ -1123,7 +1123,7 @@ test_terraform_declares_topology() {
   grep -q 'resource "openstack_compute_instance_v2" "vm"' "${tf}/main.tf" || fail "instancias ausentes" || return 1
   grep -A2 'resource "openstack_networking_floatingip_v2" "fip"' "${tf}/main.tf" | grep -q 'for_each = var.vms' \
     || fail "floating IP nao e por VM" || return 1
-  grep -qE 'db = \[\{ proto = "tcp", port = 3306, cidr = var.subnet_cidr \}\]' "${tf}/main.tf" \
+  grep -qE 'db = \[\{ proto = "tcp", port = 3306, cidr = var.subnet_cidr(, sufixo = "")? \}\]' "${tf}/main.tf" \
     || fail "SG db nao restringe 3306 a subnet"
 }
 
@@ -4578,6 +4578,7 @@ EOF
   chmod +x "${T}/project/tests/cloud-checks.sh"
   # venv pronto e host ja preparado para o Kolla: venv e bootstrap-servers so conferem
   : >"${T}/venv/.larcerto-venv"
+  : >"${T}/venv/pyvenv.cfg"
   [[ -x "${T}/venv/bin/openstack" ]] || { printf '#!/usr/bin/env bash\nexit 0\n' >"${T}/venv/bin/openstack"; chmod +x "${T}/venv/bin/openstack"; }
   printf '{\n    "bridge": "none",\n    "iptables": false\n}\n' >"${T}/daemon.json"
   export DOCKER_DAEMON_JSON="${T}/daemon.json"
@@ -5179,6 +5180,7 @@ clear_sandbox() {
     mkdir -p "${d}/${col}-1.0.0.info"
   done
   : >"${T}/venv/.larcerto-venv"
+  : >"${T}/venv/pyvenv.cfg"
   : >"${HOME}/.mozilla/firefox/abc.default/cert9.db"
   echo 'CA' >"${HOME}/.mozilla/firefox/abc.default/larcerto-ca.pem"
   : >"${HOME}/.pki/nssdb/cert9.db"
@@ -5925,6 +5927,227 @@ test_iu_manter_imagens_alias() {
   grep -qxF 'AVISO: --manter-imagens agora e --keep-images; seguindo igual' "${T}/err" || fail "sem o aviso" || return 1
   clear_secao 6 | grep -qxF 'pulado: --keep-images' || fail "images sem pulado" || return 1
   clear_secao 12 | grep -qxF 'pulado: --keep-images' || fail "tools sem pulado" || return 1
+}
+
+# ---------------------------------------------------------------- seguranca (spec lab-seguranca-owasp)
+
+test_ansible_db_mariadb_key() {
+  local r="${PROJECT_DIR}/ansible/roles/db/tasks/main.yml" baixa confere instala ordem
+  grep -qx 'mariadb_repo_fingerprint: 177F4010FE56CA3336300305F1656F24C74CD1D8' "${PROJECT_DIR}/ansible/roles/db/defaults/main.yml" \
+    || fail "fingerprint da MariaDB ausente" || return 1
+  baixa="$(sed -n '/name: Chave do repositorio da MariaDB, num temporario/,/^$/p' "${r}")"
+  grep -qx '    dest: /root/mariadb-key.asc' <<<"${baixa}" && grep -qx '  retries: 5' <<<"${baixa}" \
+    && grep -qx '  until: mariadb_key is succeeded' <<<"${baixa}" || fail "chave nao vai para o temporario com retries" || return 1
+  confere="$(sed -n '/name: Conferir o fingerprint da chave da MariaDB/,/^$/p' "${r}")"
+  grep -qF 'gpg --show-keys --with-colons /root/mariadb-key.asc' <<<"${confere}" \
+    && grep -qF '!= mariadb_repo_fingerprint' <<<"${confere}" || fail "fingerprint nao conferido" || return 1
+  instala="$(sed -n '/name: Instalar a chave conferida em \/etc\/apt\/keyrings/,/^$/p' "${r}")"
+  grep -qx '    src: /root/mariadb-key.asc' <<<"${instala}" && grep -qx '    remote_src: true' <<<"${instala}" \
+    || fail "chave nao copiada do temporario" || return 1
+  ordem="$(grep -nE 'name: (Chave do repositorio da MariaDB|Conferir o fingerprint da chave da MariaDB|Instalar a chave conferida|Repositorio MariaDB 12.3)' "${r}" | cut -d: -f1 | tr '\n' ' ')"
+  [[ "$(tr ' ' '\n' <<<"${ordem}" | grep -c .)" -eq 4 && "${ordem}" == "$(tr ' ' '\n' <<<"${ordem}" | grep . | sort -n | tr '\n' ' ')" ]] \
+    || fail "ordem errada: baixar, conferir, instalar, repositorio" || return 1
+  ! grep -qE '^ +dest: /etc/apt/keyrings/mariadb-keyring.asc' <<<"${baixa}" || fail "ainda baixa direto em /etc/apt" || return 1
+}
+
+# Avalia o failed_when real (lido do YAML) com o Jinja2 do venv do Kolla contra saidas do gpg.
+test_ansible_db_mariadb_fpr_expr() {
+  local py="${VENV_PATH_REAL:-$HOME/venvs/kolla}/bin/python"
+  [[ -x "${py}" ]] || { fail "sem ${py} (jinja2 do venv do Kolla)"; return 1; }
+  "${py}" - "${PROJECT_DIR}/ansible/roles/db/tasks/main.yml" <<'PY' || fail "expressao do failed_when" || return 1
+import sys, re, jinja2
+txt = open(sys.argv[1], encoding="utf-8").read()
+bloco = txt.split("name: Conferir o fingerprint da chave da MariaDB", 1)[1].split("\n\n", 1)[0]
+expr = " ".join(l.strip() for l in bloco.split("failed_when: >-", 1)[1].splitlines() if l.strip())
+env = jinja2.Environment()
+env.filters["split"] = lambda s, sep: s.split(sep)
+env.tests["match"] = lambda s, p: re.match(p, s) is not None
+def falha(linhas, rc=0):
+    return env.compile_expression(expr)(mariadb_key_fpr={"rc": rc, "stdout_lines": linhas},
+                                        mariadb_repo_fingerprint="177F4010FE56CA3336300305F1656F24C74CD1D8")
+real = ["pub:-:4096:1:F1656F24C74CD1D8:::::::scESC::::::23::0:", "fpr:::::::::177F4010FE56CA3336300305F1656F24C74CD1D8:",
+        "uid:-::::::::MariaDB Signing Key <signing-key@mariadb.org>::::::::::0:",
+        "sub:-:4096:1:C0F47944DE8F6914::::::::e::::::23:", "fpr:::::::::A6E773A1812E4B8FD94024AAC0F47944DE8F6914:"]
+outra = [l.replace("177F4010FE56CA3336300305F1656F24C74CD1D8", "0" * 40) for l in real]
+duas = real + ["pub:-:4096:1:AAAA:::::::scESC::::::23::0:", "fpr:::::::::177F4010FE56CA3336300305F1656F24C74CD1D8:"]
+assert falha(real) is False, "recusou a chave real"
+assert falha(outra) is True, "aceitou outro fingerprint"
+assert falha(duas) is True, "aceitou duas chaves principais"
+assert falha([]) is True, "aceitou saida vazia"
+assert falha(real, rc=2) is True, "aceitou rc != 0"
+PY
+}
+
+# imagem_sandbox: servidor falso (curl copia de ${T}/srv), gpgv falso, chaveiro falso e cache em ${T}/cache.
+imagem_sandbox() {
+  setup_sandbox
+  export FAKE_LOG="${T}/log" IMAGE_CACHE="${T}/cache" IMAGEM_CHAVEIRO="${T}/chaveiro.gpg" FAKE_SRV="${T}/srv"
+  export PATH="${T}/bin:${PATH}"
+  unset FAKE_GPGV_RC
+  mkdir -p "${FAKE_SRV}"
+  : >"${IMAGEM_CHAVEIRO}"
+  echo 'IMAGEM-BOA' >"${FAKE_SRV}/jammy-server-cloudimg-amd64.img"
+  printf '%s *jammy-server-cloudimg-amd64.img\n%s *outra.img\n' \
+    "$(sha256sum "${FAKE_SRV}/jammy-server-cloudimg-amd64.img" | cut -d' ' -f1)" "$(printf 'x' | sha256sum | cut -d' ' -f1)" \
+    >"${FAKE_SRV}/SHA256SUMS"
+  : >"${FAKE_SRV}/SHA256SUMS.gpg"
+  fake curl 'out=""; url=""; while [[ $# -gt 0 ]]; do case "$1" in -o) out="$2"; shift ;; http*) url="$1" ;; esac; shift; done
+echo "curl ${url}" >>"$FAKE_LOG"; cp "${FAKE_SRV}/${url##*/}" "${out}"'
+  fake gpgv 'echo "gpgv $*" >>"$FAKE_LOG"; exit "${FAKE_GPGV_RC:-0}"'
+}
+
+run_imagem() {
+  (source "${T}/project/scripts/lab/imagem.sh" && imagem_local "https://cloud-images.ubuntu.com/jammy/current/jammy-server-cloudimg-amd64.img") \
+    >"${T}/out" 2>"${T}/err"
+  RC=$?
+}
+
+test_imagem_download_ok() {
+  imagem_sandbox
+  run_imagem
+  expect_rc 0 || return 1
+  grep -qx "${IMAGE_CACHE}/jammy-server-cloudimg-amd64.img" "${T}/out" || fail "stdout nao e so o caminho" || return 1
+  grep -qF "gpgv --keyring ${IMAGEM_CHAVEIRO} ${IMAGE_CACHE}/SHA256SUMS.gpg ${IMAGE_CACHE}/SHA256SUMS" "${T}/log" || fail "nao conferiu a assinatura" || return 1
+  [[ "$(cat "${IMAGE_CACHE}/jammy-server-cloudimg-amd64.img.sha256")" == "$(sha256sum "${FAKE_SRV}/jammy-server-cloudimg-amd64.img" | cut -d' ' -f1)" ]] \
+    || fail "nao gravou o .sha256" || return 1
+}
+
+test_imagem_hash_errado() {
+  imagem_sandbox
+  echo 'IMAGEM-ADULTERADA' >"${FAKE_SRV}/jammy-server-cloudimg-amd64.img"
+  run_imagem
+  [[ "${RC}" -ne 0 ]] || fail "aceitou hash errado" || return 1
+  grep -qF 'SHA256 da imagem baixada nao confere com o SHA256SUMS: imagem apagada' "${T}/err" || fail "sem a mensagem" || return 1
+  [[ ! -e "${IMAGE_CACHE}/jammy-server-cloudimg-amd64.img" && ! -e "${IMAGE_CACHE}/jammy-server-cloudimg-amd64.img.part" ]] \
+    || fail "sobrou imagem ou .part" || return 1
+}
+
+test_imagem_assinatura_errada() {
+  imagem_sandbox
+  export FAKE_GPGV_RC=1
+  run_imagem
+  [[ "${RC}" -ne 0 ]] || fail "aceitou assinatura errada" || return 1
+  grep -qF 'assinatura do SHA256SUMS nao confere' "${T}/err" || fail "sem a mensagem" || return 1
+  if grep -q '^curl .*\.img$' "${T}/log"; then fail "baixou a imagem com assinatura errada" || return 1; fi
+}
+
+test_imagem_sem_chaveiro() {
+  imagem_sandbox
+  rm -f "${IMAGEM_CHAVEIRO}"
+  run_imagem
+  expect_rc 0 || return 1
+  grep -qF 'sem o chaveiro do Ubuntu: conferindo so o SHA256' "${T}/err" || fail "sem o aviso" || return 1
+  if grep -q '^gpgv' "${T}/log"; then fail "chamou gpgv sem chaveiro" || return 1; fi
+}
+
+test_imagem_cache_ok() {
+  imagem_sandbox
+  run_imagem
+  : >"${T}/log"
+  run_imagem
+  expect_rc 0 || return 1
+  if grep -q '^curl' "${T}/log"; then fail "usou a rede com o cache conferido" || return 1; fi
+}
+
+test_imagem_cache_velho() {
+  imagem_sandbox
+  mkdir -p "${IMAGE_CACHE}"
+  echo 'IMAGEM-DE-ONTEM' >"${IMAGE_CACHE}/jammy-server-cloudimg-amd64.img"
+  echo 'hash-de-ontem' >"${IMAGE_CACHE}/jammy-server-cloudimg-amd64.img.sha256"
+  run_imagem
+  expect_rc 0 || return 1
+  grep -q '^curl .*jammy-server-cloudimg-amd64.img$' "${T}/log" || fail "nao baixou de novo" || return 1
+  cmp -s "${FAKE_SRV}/jammy-server-cloudimg-amd64.img" "${IMAGE_CACHE}/jammy-server-cloudimg-amd64.img" || fail "cache nao foi trocado" || return 1
+}
+
+test_project_usa_imagem_local() {
+  local p="${PROJECT_DIR}/cloud/project.sh" bloco
+  grep -qF 'source "${PROJECT_DIR}/scripts/lab/imagem.sh"' "${p}" || fail "nao carrega imagem.sh" || return 1
+  bloco="$(sed -n '/^if ! exists image "${IMAGE}"; then/,/^fi/p' "${p}")"
+  grep -qF 'imagem_local "${IMAGE_URL}"' <<<"${bloco}" || fail "imagem_local fora do if ! exists image" || return 1
+  [[ "$(grep -c 'imagem_local' "${p}")" -eq 1 ]] || fail "imagem_local chamado fora do if" || return 1
+  ! grep -qE 'curl .*IMAGE_URL' "${p}" || fail "ainda baixa a imagem com curl direto" || return 1
+}
+
+test_terraform_admin_cidrs() {
+  local v="${PROJECT_DIR}/terraform/variables.tf" m="${PROJECT_DIR}/terraform/main.tf" bloco
+  bloco="$(sed -n '/^variable "admin_cidrs"/,/^}/p' "${v}")"
+  grep -qE '^\s*type\s*=\s*list\(string\)' <<<"${bloco}" && grep -qE '^\s*default\s*=\s*\["172\.24\.4\.0/24"\]' <<<"${bloco}" \
+    || fail "admin_cidrs sem tipo/padrao" || return 1
+  grep -qF 'admin_cidrs = distinct(concat(var.admin_cidrs, [var.subnet_cidr]))' "${m}" || fail "admin_cidrs sem a rede privada" || return 1
+  bloco="$(sed -n '/admin_rules = {/,/^  }/p' "${m}")"
+  for sg in ssh ping dns; do grep -qE "^\s*${sg}\s*=" <<<"${bloco}" || fail "${sg} fora de admin_rules" || return 1; done
+  ! grep -q '0\.0\.0\.0/0' <<<"${bloco}" || fail "admin_rules com 0.0.0.0/0" || return 1
+  [[ "$(grep -c '0\.0\.0\.0/0' "${m}")" -eq 2 ]] || fail "0.0.0.0/0 fora do web 80/443" || return 1
+  grep -qF '{ proto = "tcp", port = 80, cidr = "0.0.0.0/0", sufixo = "" }' "${m}" \
+    && grep -qF '{ proto = "tcp", port = 443, cidr = "0.0.0.0/0", sufixo = "" }' "${m}" || fail "web mudou" || return 1
+  grep -qF 'db = [{ proto = "tcp", port = 3306, cidr = var.subnet_cidr, sufixo = "" }]' "${m}" || fail "db mudou" || return 1
+}
+
+test_clear_all_skips_non_venv() {
+  clear_sandbox
+  rm -f "${VENV_PATH}/pyvenv.cfg"
+  run_lab clear-all --yes
+  expect_rc 0 || return 1
+  [[ -d "${VENV_PATH}" ]] || fail "apagou uma pasta sem pyvenv.cfg" || return 1
+  grep -qxF "pulado: ${VENV_PATH} nao parece um venv (sem pyvenv.cfg)" "${T}/out" || fail "sem o aviso" || return 1
+}
+
+test_terraform_state_private() {
+  install_sandbox
+  fake terraform 'echo "terraform $*" >>"$FAKE_LOG"; [[ "$1" == version ]] && { echo "Terraform v1.9.8"; exit 0; }
+if [[ "$1" == apply || "$1" == destroy ]]; then echo "{}" >terraform.tfstate; echo "{}" >terraform.tfstate.backup; chmod 664 terraform.tfstate terraform.tfstate.backup; fi
+[[ -n "${FAKE_FAIL:-}" && "${FAKE_FAIL}" == "$1" ]] && exit 7
+exit 0'
+  local f
+  run_lab install-app --from terraform
+  for f in terraform.tfstate terraform.tfstate.backup; do
+    [[ "$(stat -c %a "${T}/project/terraform/${f}")" == 600 ]] || fail "${f} sem modo 600 depois do apply" || return 1
+  done
+  chmod 664 "${T}/project/terraform/terraform.tfstate"
+  FAKE_FAIL=apply run_lab install-app --from terraform
+  [[ "${RC}" -ne 0 ]] || fail "apply com erro nao falhou" || return 1
+  [[ "$(stat -c %a "${T}/project/terraform/terraform.tfstate")" == 600 ]] || fail "modo nao corrigido quando o apply falha" || return 1
+  # destroy sozinho: falha depois de gravar 664, o run_steps para ali e o apply nao roda
+  rm -f "${T}/project/terraform/terraform.tfstate" "${T}/project/terraform/terraform.tfstate.backup"
+  : >"${T}/log"
+  FAKE_FAIL=destroy run_lab recreate-app <<<"larcerto"
+  [[ "${RC}" -ne 0 ]] || fail "destroy com erro nao falhou" || return 1
+  grep -q '^terraform destroy' "${T}/log" || fail "nao passou pelo destroy" || return 1
+  if grep -q '^terraform apply' "${T}/log"; then fail "o apply rodou: o teste nao isola o destroy" || return 1; fi
+  for f in terraform.tfstate terraform.tfstate.backup; do
+    [[ "$(stat -c %a "${T}/project/terraform/${f}")" == 600 ]] || fail "${f} sem modo 600 depois do destroy" || return 1
+  done
+}
+
+test_app_security_headers() {
+  local b="${PROJECT_DIR}/app/backend/bootstrap.php" h
+  for h in "header('X-Content-Type-Options: nosniff');" "header('X-Frame-Options: DENY');" \
+    "header(\"Content-Security-Policy: frame-ancestors 'none'\");" "header('Referrer-Policy: same-origin');"; do
+    grep -qxF "${h}" "${b}" || fail "falta ${h}" || return 1
+  done
+  grep -qxF "\$https = !in_array(strtolower((string) (\$_SERVER['HTTPS'] ?? '')), ['', 'off'], true);" "${b}" || fail "deteccao de HTTPS" || return 1
+  grep -qF "'cookie_secure' => \$https" "${b}" || fail "cookie_secure nao segue o HTTPS" || return 1
+  [[ "$(grep -n "header('X-Frame-Options" "${b}" | cut -d: -f1)" -lt "$(grep -n 'session_start' "${b}" | cut -d: -f1)" ]] \
+    || fail "cabecalhos depois do session_start" || return 1
+}
+
+test_web_vhost_security_headers() {
+  local v="${PROJECT_DIR}/ansible/roles/web/templates/larcerto.conf.j2" bloco h
+  bloco="$(sed -n '/<VirtualHost \*:443>/,/<\/VirtualHost>/p' "${v}")"
+  for h in 'X-Content-Type-Options "nosniff"' 'X-Frame-Options "DENY"' "Content-Security-Policy \"frame-ancestors 'none'\"" 'Referrer-Policy "same-origin"'; do
+    grep -qxF "    Header always set ${h}" <<<"${bloco}" || fail "vhost 443 sem ${h}" || return 1
+    # o mod_php grava os mesmos na tabela onsuccess: sem o unset, saem duas vezes
+    grep -qxF "    Header unset ${h%% *}" <<<"${bloco}" || fail "vhost 443 sem Header unset ${h%% *}" || return 1
+  done
+}
+
+test_erros_doc_seguranca() {
+  local d="${PROJECT_DIR}/docs/erros.md" m
+  for m in 'Conferir o fingerprint da chave da MariaDB' 'assinatura do SHA256SUMS nao confere' \
+    'SHA256 da imagem baixada nao confere' 'sem o chaveiro do Ubuntu' 'nao parece um venv (sem pyvenv.cfg)'; do
+    grep -qF "${m}" "${d}" || fail "docs/erros.md sem: ${m}" || return 1
+  done
 }
 
 # ---------------------------------------------------------------- runner

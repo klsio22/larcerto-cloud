@@ -8,6 +8,8 @@ set -euo pipefail
 
 CLOUD_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(cd "${CLOUD_DIR}/.." && pwd)"
+# shellcheck source=../scripts/lab/imagem.sh
+source "${PROJECT_DIR}/scripts/lab/imagem.sh"
 
 VENV_PATH="${VENV_PATH:-$HOME/venvs/kolla}"
 OPENSTACK="${OPENSTACK:-${VENV_PATH}/bin/openstack}"
@@ -119,11 +121,9 @@ if [[ -n "${image_status}" && "${image_status}" != "active" ]]; then
   os image delete "${IMAGE}"
 fi
 if ! exists image "${IMAGE}"; then
-  mkdir -p "${IMAGE_CACHE}"
-  local_img="${IMAGE_CACHE}/$(basename "${IMAGE_URL}")"
-  if [[ ! -s "${local_img}" ]]; then
-    curl -fL --retry 3 -o "${local_img}.part" "${IMAGE_URL}"
-    mv "${local_img}.part" "${local_img}"
+  if ! local_img="$(imagem_local "${IMAGE_URL}")"; then
+    echo "Imagem ${IMAGE} nao conferida: nada foi criado no Glance. Rode de novo a etapa project." >&2
+    exit 1
   fi
   os image create --disk-format qcow2 --container-format bare --public \
     --file "${local_img}" "${IMAGE}" >/dev/null

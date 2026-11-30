@@ -44,25 +44,33 @@ resource "openstack_compute_keypair_v2" "devops1" {
 # ---------------------------------------------------------------- security groups
 
 locals {
-  # nome => lista de regras { proto, port, cidr }
-  secgroups = {
-    ssh  = [{ proto = "tcp", port = 22, cidr = "0.0.0.0/0" }]
-    ping = [{ proto = "icmp", port = 0, cidr = "0.0.0.0/0" }]
-    web = [
-      { proto = "tcp", port = 80, cidr = "0.0.0.0/0" },
-      { proto = "tcp", port = 443, cidr = "0.0.0.0/0" },
-    ]
-    dns = [
-      { proto = "udp", port = 53, cidr = "0.0.0.0/0" },
-      { proto = "tcp", port = 53, cidr = "0.0.0.0/0" },
-    ]
-    # MariaDB so a partir da rede privada (a web); o host nao alcanca.
-    db = [{ proto = "tcp", port = 3306, cidr = var.subnet_cidr }]
+  admin_cidrs = distinct(concat(var.admin_cidrs, [var.subnet_cidr]))
+  admin_rules = {
+    ssh  = [{ proto = "tcp", port = 22 }]
+    ping = [{ proto = "icmp", port = 0 }]
+    dns  = [{ proto = "udp", port = 53 }, { proto = "tcp", port = 53 }]
   }
+
+  # web e db sem sufixo: mantem as chaves antigas (o apply nao recria essas regras)
+  secgroups = merge(
+    {
+      for sg, rules in local.admin_rules : sg => flatten([
+        for r in rules : [for c in local.admin_cidrs : merge(r, { cidr = c, sufixo = "-${c}" })]
+      ])
+    },
+    {
+      web = [
+        { proto = "tcp", port = 80, cidr = "0.0.0.0/0", sufixo = "" },
+        { proto = "tcp", port = 443, cidr = "0.0.0.0/0", sufixo = "" },
+      ]
+      # MariaDB so a partir da rede privada (a web); o host nao alcanca.
+      db = [{ proto = "tcp", port = 3306, cidr = var.subnet_cidr, sufixo = "" }]
+    },
+  )
 
   sg_rules = merge([
     for sg, rules in local.secgroups : {
-      for r in rules : "${sg}-${r.proto}-${r.port}" => merge(r, { sg = sg })
+      for r in rules : "${sg}-${r.proto}-${r.port}${r.sufixo}" => merge(r, { sg = sg })
     }
   ]...)
 }

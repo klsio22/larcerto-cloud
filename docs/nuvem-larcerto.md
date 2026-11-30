@@ -196,6 +196,30 @@ terraform destroy && terraform apply
 cd ../ansible && ~/venvs/kolla/bin/ansible-playbook site.yml
 ```
 
+## Segurança do lab
+
+O lab é para uso local. Mesmo assim, os scripts conferem o que vem de fora e limitam o acesso ao
+mínimo que ele usa (auditoria OWASP Agentic Skills Top 10, spec `lab-seguranca-owasp`):
+
+| O quê | Onde | Como |
+|-------|------|------|
+| Chave do repositório da MariaDB | role `db` | baixa em `/root/mariadb-key.asc`, exige uma chave principal com o fingerprint `177F4010FE56CA3336300305F1656F24C74CD1D8` ([doc da MariaDB](https://mariadb.com/kb/en/gpg/), em `roles/db/defaults/main.yml`) e só então copia para `/etc/apt/keyrings/` |
+| Chave do PPA do PHP | role `web` | mesmo esquema, com `php_ppa_fingerprint` |
+| Imagem do Ubuntu das VMs | `cloud/project.sh` → `scripts/lab/imagem.sh` | baixa `SHA256SUMS` e `SHA256SUMS.gpg`, confere a assinatura com `/usr/share/keyrings/ubuntu-cloudimage-keyring.gpg` (sem o chaveiro: só o hash, com aviso) e o SHA256 da imagem; o cache em `~/.cache/larcerto` guarda o `.sha256` conferido e é baixado de novo quando não bate mais (o `jammy/current` é diário) |
+| Security groups `ssh`, `ping`, `dns` | `terraform/main.tf` | só `admin_cidrs` (padrão `172.24.4.0/24`, o host pela `br-ex`) e a rede privada `10.11.12.0/24`, as mesmas redes do ACL `lab` do BIND; `web` (80/443) segue aberto e `db` (3306) só da rede privada |
+| Estado do Terraform | etapas `terraform` e `destroy-app` | `terraform.tfstate*` com modo `600` (tem IPs, IDs e a chave pública) |
+| Venv no `clear-all` | etapa `tools` | só apaga `VENV_PATH` se tiver `pyvenv.cfg` |
+| Cabeçalhos da app | `app/backend/bootstrap.php` e vhost 443 da VM `web` | `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Content-Security-Policy: frame-ancestors 'none'`, `Referrer-Policy: same-origin`; cookie de sessão `Secure` só no HTTPS (o local em `http://127.0.0.1:8088` continua funcionando) |
+
+Para abrir `ssh`/`ping`/`dns` para outra rede (ex.: acessar as VMs de outra máquina da LAN), passe
+`admin_cidrs` ao Terraform (`-var 'admin_cidrs=["172.24.4.0/24","192.168.1.0/24"]'`); para voltar
+ao aberto de antes, `["0.0.0.0/0"]`.
+
+**Limitação conhecida:** o TLS interno do Kolla (`kolla_enable_tls_internal`) fica desligado. É um
+AIO: as APIs internas só trafegam no próprio host, pela rede de gerência. Ligar o TLS interno mudaria
+todos os endpoints e o deploy inteiro. Só o Horizon externo (`https://cloud.larcerto.com.br`) usa
+HTTPS, com o certificado da CA LarCerto.
+
 ## Desfazer no host
 
 ```bash

@@ -15,4 +15,10 @@ spl_autoload_register(static function (string $classe): void {
 
 require __DIR__ . '/Core/helpers.php';
 
-session_start(['cookie_httponly' => true, 'cookie_samesite' => 'Lax']);
+header('X-Content-Type-Options: nosniff');
+header('X-Frame-Options: DENY');
+header("Content-Security-Policy: frame-ancestors 'none'");
+header('Referrer-Policy: same-origin');
+
+$https = !in_array(strtolower((string) ($_SERVER['HTTPS'] ?? '')), ['', 'off'], true);
+session_start(['cookie_httponly' => true, 'cookie_samesite' => 'Lax', 'cookie_secure' => $https]);

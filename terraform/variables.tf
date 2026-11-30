@@ -37,6 +37,12 @@ variable "subnet_cidr" {
   default = "10.11.12.0/24"
 }
 
+variable "admin_cidrs" {
+  description = "Redes que alcancam ssh, ping e dns das VMs, alem da rede privada (padrao: o host pela br-ex). Voltar ao aberto: [\"0.0.0.0/0\"]"
+  type        = list(string)
+  default     = ["172.24.4.0/24"]
+}
+
 # IP fixo por VM: o DNS da subnet e o registro db.larcerto.com.br dependem deles.
 variable "vms" {
   description = "VMs da topologia completa (REQ09): nome => IP privado e security groups"
