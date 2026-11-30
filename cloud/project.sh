@@ -1,9 +1,5 @@
 #!/usr/bin/env bash
-# Prepara a nuvem como admin (idempotente; pode rodar de novo):
-#   rede externa public, flavor ds1G, imagem ubuntu-22.04, projeto larcerto,
-#   grupo devops + usuario devops1 (member) e quotas.
-# Gera cloud/secrets/clouds.yaml (fora do git) para o Terraform/CLI como devops1.
-# Uso: ./cloud/project.sh (ou a etapa project do ./larcerto.sh up / install-app)
+# Prepares the cloud as admin (idempotent): external network, flavor, image, project, devops1 and quotas.
 set -euo pipefail
 
 CLOUD_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -42,7 +38,6 @@ os() {
   "${OPENSTACK}" "$@"
 }
 
-# exists <recurso> <nome> [args de show...]
 exists() {
   local kind="$1" name="$2"
   shift 2
@@ -64,8 +59,8 @@ if [[ ! -r "${OS_CLIENT_CONFIG_FILE}" ]]; then
   exit 1
 fi
 
-# Logo depois do larcerto.sh start, o fix-wired reconecta o cabo e o VIP some por alguns segundos.
-# Sem esperar, um "show" que falha por rede vira "nao existe" e o create bate em recurso existente.
+# Right after start, fix-wired reconnects the cable and the VIP drops for a few seconds: a failed
+# "show" would look like "missing" and the create would hit an existing resource.
 step "Esperando a API do OpenStack responder"
 api_ok=0
 api_err="$(mktemp)"
@@ -78,7 +73,6 @@ for _ in $(seq 1 "${API_WAIT_TRIES}"); do
 done
 if [[ "${api_ok}" -ne 1 ]]; then
   echo "Erro: a API do OpenStack nao respondeu em $((API_WAIT_TRIES * 2))s (teste ./larcerto.sh status)" >&2
-  # ultima linha do cliente (ex.: "Cloud kolla-admin was not found", recusa de conexao): diz o motivo
   [[ -s "${api_err}" ]] && echo "Ultimo erro do openstack: $(tail -1 "${api_err}")" >&2
   rm -f "${api_err}"
   exit 1
@@ -88,7 +82,7 @@ rm -f "${api_err}"
 err_file="$(mktemp)"
 trap 'rm -f "${err_file}"' EXIT
 
-# 409 "physnet1 is in use": ja ha uma rede externa na physnet1; pula e segue com o resto.
+# 409 "physnet1 is in use": an external network already exists; skip it.
 network_create_failed() {
   if grep -q 'is in use' "${err_file}"; then
     echo "    physnet1 ja tem uma rede externa: pulando a criacao de ${EXT_NET}"
@@ -116,7 +110,7 @@ fi
 step "Imagem ${IMAGE} (Ubuntu 22.04 jammy cloudimg)"
 image_status="$(os image show "${IMAGE}" -f value -c status 2>/dev/null || true)"
 if [[ -n "${image_status}" && "${image_status}" != "active" ]]; then
-  # Upload interrompido deixa a imagem em queued/saving: recria.
+  # An interrupted upload leaves the image queued/saving: recreate it.
   echo "    imagem ${IMAGE} em '${image_status}', recriando"
   os image delete "${IMAGE}"
 fi
@@ -149,10 +143,8 @@ if ! exists user "${USER_NAME}" --domain default; then
   os user create --domain default --project "${PROJECT}" \
     --password "${password}" "${USER_NAME}" >/dev/null
 else
-  # Mantem a senha do usuario igual a do arquivo (o arquivo pode ter sido recriado).
   os user set --password "${password}" "${USER_NAME}" >/dev/null
 fi
-# Idempotente: o Keystone aceita adicionar quem ja e membro.
 os group add user "${GROUP}" "${USER_NAME}" >/dev/null
 os role add --group "${GROUP}" --group-domain default \
   --project "${PROJECT}" --project-domain default member >/dev/null

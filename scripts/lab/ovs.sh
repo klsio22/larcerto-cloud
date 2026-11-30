@@ -1,12 +1,9 @@
-# OVS do host e containers openvswitch_*: fix-ovs, test-ovs e leitura das portas da br-ex.
-# Carregado pelo larcerto.sh; so define funcoes e variaveis.
+# Host OVS and the openvswitch_* containers: fix-ovs, test-ovs and the br-ex ports.
 # shellcheck shell=bash
-
 
 ovs_db_running() {
   grep -qx openvswitch_db <<<"$(docker_cmd ps --format '{{.Names}}' 2>/dev/null)"
 }
-
 
 br_ex_ports() {
   if ! ovs_db_running; then
@@ -15,15 +12,12 @@ br_ex_ports() {
   docker_cmd exec openvswitch_db ovs-vsctl list-ports br-ex 2>/dev/null || true
 }
 
-
 mgmt_on_br_ex() {
   local nif
   nif="$(network_iface)"
   grep -qx "${nif}" <<<"$(br_ex_ports)"
 }
 
-
-# Imprime portas indentadas, ou "(vazio)".
 print_br_ex_ports() {
   local ports
   ports="$(br_ex_ports)"
@@ -34,9 +28,7 @@ print_br_ex_ports() {
   fi
 }
 
-
 warn_or_fail_mgmt_on_br_ex() {
-  # $1 = warn | fail
   local mode="${1:-warn}"
   local nif
   nif="$(network_iface)"
@@ -60,7 +52,6 @@ warn_or_fail_mgmt_on_br_ex() {
   fi
   return 0
 }
-
 
 cmd_fix_ovs() {
   step "Parar e desabilitar openvswitch-switch do host"
@@ -86,7 +77,6 @@ cmd_fix_ovs() {
   docker_cmd ps -a --filter name=openvswitch --format 'table {{.Names}}\t{{.Status}}' 2>/dev/null || true
   echo "Pronto. Depois: ./larcerto.sh deploy   (ou ./larcerto.sh test-ovs se já tiveres OVS)"
 }
-
 
 cmd_test_ovs() {
   local fail=0
