@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Provas que exigem a nuvem montada (S1-S4 aplicadas). So leitura.
-# Uso: bash tests/cloud-checks.sh <check> [...]   (sem argumento: todos)
+# Checagens so de leitura que precisam da nuvem no ar.
 set -uo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -8,7 +7,6 @@ INVENTORY="${PROJECT_DIR}/ansible/inventory/hosts.ini"
 PKI="${PROJECT_DIR}/ansible/files/pki"
 ANSIBLE="${VENV_PATH:-$HOME/venvs/kolla}/bin/ansible"
 DOMAIN="larcerto.com.br"
-# VIP do Kolla (Horizon), lido do globals.yml
 VIP="$(sed -n 's/^kolla_internal_vip_address:[[:space:]]*"\{0,1\}\([0-9.]*\).*/\1/p' "${PROJECT_DIR}/kolla-config/globals.yml")"
 
 fip() {
@@ -23,12 +21,10 @@ check_dns_cloud() {
   [[ "$(dig +short @"$(fip dns)" "cloud.${DOMAIN}")" == "${VIP}" ]]
 }
 
-# qualquer nome sem registro proprio cai na web (registro coringa)
 check_dns_coringa() {
   [[ "$(dig +short @"$(fip dns)" "qualquer.${DOMAIN}")" == "$(fip web)" ]]
 }
 
-# horizon e apelido (CNAME) de cloud
 check_dns_horizon() {
   [[ "$(dig +short @"$(fip dns)" "horizon.${DOMAIN}" | tr '\n' ' ')" == "cloud.${DOMAIN}. ${VIP} " ]]
 }
@@ -51,22 +47,19 @@ check_https_ok() {
   grep -q 'LarCerto' <<<"${page}" && grep -qE 'class="resumo">[1-9][0-9]* imóve' <<<"${page}"
 }
 
-# Horizon por HTTPS no VIP com a CA LarCerto. Fora do ALL: o certificado do
-# Horizon e opcional (REQ12) e so existe depois do ./larcerto.sh cert cloud + deploy.
+# Fora do ALL: o certificado do Horizon e opcional e so existe depois de cert cloud + deploy.
 check_https_cloud() {
   [[ "$(curl -sS -o /dev/null -w '%{http_code}' --cacert "${PKI}/ca.crt" \
     --resolve "cloud.${DOMAIN}:443:${VIP}" "https://cloud.${DOMAIN}/auth/login/")" == 200 ]]
 }
 
-# ad-hoc na VM: imprime so o stdout de um comando que deu certo (rc=0);
-# linha FAILED do callback -o traz o stderr, que nao pode virar prova.
+# Imprime so o stdout de um comando que deu certo: a linha FAILED traz o stderr, nao e prova.
 on_vm() {
   (cd "${PROJECT_DIR}/ansible" && "${ANSIBLE}" "$1" -b -o -m ansible.builtin.command -a "$2" 2>/dev/null) \
     | sed -nE 's/^[^ ]+ \| (CHANGED|SUCCESS) \| rc=0 \| \(stdout\) //p'
 }
 
 check_php_version() {
-  # CLI e o modulo do Apache (o que serve a app) no 8.4
   on_vm web 'php -v' | grep -q '^PHP 8\.4' \
     && on_vm web 'ls /etc/apache2/mods-enabled/php8.4.load' | grep -qx '/etc/apache2/mods-enabled/php8.4.load'
 }
@@ -74,25 +67,23 @@ check_php_version() {
 check_db_version_seed() {
   local out
   out="$(on_vm db "mariadb --batch --skip-column-names -e 'SELECT VERSION(); SELECT COUNT(*) FROM larcerto.imoveis'")"
+  # Saida de varias linhas do callback -o chega com \n literal.
   grep -qE '^12\.3' <<<"${out}" && [[ "$(sed 's/\\n/\n/g' <<<"${out}" | tail -1)" -gt 0 ]]
 }
 
 check_php_gd_uploads() {
-  # GD e exif no PHP da VM web, limites das fotos no PHP do Apache e pasta das fotos
-  # so do Apache. Saida de varias linhas chega com \n literal (callback -o).
   local mods gd ini dono
   mods="$(on_vm web 'php -m' | sed 's/\\n/\n/g')"
   grep -qx gd <<<"${mods}" && grep -qx exif <<<"${mods}" || return 1
   gd="$(on_vm web "php -r 'echo gd_info()[\"WebP Support\"] && gd_info()[\"JPEG Support\"] ? \"ok\" : \"nao\";'")"
   [[ "${gd}" == ok ]] || return 1
-  # Limites com o php.ini e o conf.d do Apache (o que serve a app), nao os do CLI.
+  # O php.ini e o conf.d do Apache (o que serve a app), nao os da linha de comando.
   ini="$(on_vm web "env PHP_INI_SCAN_DIR=/etc/php/8.4/apache2/conf.d php -c /etc/php/8.4/apache2/php.ini -r 'echo implode(\" \", array_map(\"ini_get\", [\"upload_max_filesize\", \"post_max_size\", \"max_file_uploads\", \"memory_limit\"]));'")"
   [[ "${ini}" == "20M 64M 11 256M" ]] || return 1
   dono="$(on_vm web 'stat -c %U:%a /var/www/larcerto/storage/uploads')"
   [[ "${dono}" == "www-data:750" ]]
 }
 
-# Imprime a contagem de imoveis na VM db (para comparar antes e depois do playbook).
 check_seed_count() {
   local n
   n="$(on_vm db "mariadb --batch --skip-column-names -e 'SELECT COUNT(*) FROM larcerto.imoveis'")"

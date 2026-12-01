@@ -1,5 +1,5 @@
 <?php
-// Logo and name on every page (REQ02).
+// Logo e nome em todas as paginas (REQ02).
 $nav = fn (string $item): string => $ativo === $item ? 'menu-link ativo' : 'menu-link';
 ?>
 <!doctype html>

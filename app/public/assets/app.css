@@ -1,4 +1,4 @@
-/* LarCerto styles: plain CSS, served as is. Breakpoints: 40rem (640px) and 64rem (1024px). */
+/* Estilos da LarCerto: CSS puro, servido como esta. Breakpoints: 40rem (640px) e 64rem (1024px). */
 :root {
   --ink: #1a2420;
   --muted: #5a6b62;
@@ -265,7 +265,7 @@ button,
   z-index: 10;
 }
 
-/* Card without a photo: pattern by type (Imovel::thumbClass). */
+/* Card sem foto: padrao conforme o tipo (Imovel::thumbClass). */
 .thumb {
   background: linear-gradient(135deg, rgb(26 107 74 / 0.4), rgb(196 92 38 / 0.25)), #3d5c4c;
 }
@@ -588,7 +588,7 @@ button,
   gap: 0.5rem;
 }
 
-/* Slider (public/assets/js/slider.js); without JS the track scrolls sideways */
+/* Slider (public/assets/js/slider.js); sem JS a faixa rola de lado */
 
 .slider {
   position: relative;

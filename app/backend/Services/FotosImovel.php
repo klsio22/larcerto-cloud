@@ -3,9 +3,9 @@ declare(strict_types=1);
 
 namespace LarCerto\Services;
 
-// Photos are files in storage/uploads/<id>/ (no extra table): <32 hex>.webp + _thumb.webp.
-// Names start with the upload time, so alphabetical order is upload order.
-// New photos are processed in a temp dir and moved in only after the database write.
+// As fotos sao arquivos em storage/uploads/<id>/ (sem tabela extra): <32 hex>.webp + _thumb.webp.
+// Os nomes comecam com a hora do envio, entao a ordem alfabetica e a ordem de envio.
+// Fotos novas sao processadas numa pasta temporaria e so entram depois da gravacao no banco.
 final class FotosImovel
 {
     public const MAX_FOTOS = 10;
@@ -59,7 +59,7 @@ final class FotosImovel
         if (!is_dir($temp) && !mkdir($temp, 0750, true)) {
             throw new \RuntimeException('Não foi possível gravar as fotos.');
         }
-        // Also cleans up after a fatal error; a no-op once confirmar() has moved the files.
+        // Limpa tambem depois de um erro fatal; nao faz nada se o confirmar() ja moveu os arquivos.
         register_shutdown_function(fn () => $this->descartar($temp));
         $nomes = [];
         $inicio = (int) (microtime(true) * 1_000_000);
@@ -146,8 +146,8 @@ final class FotosImovel
         return '/uploads/' . $id . '/' . $nome . ($mini ? '_thumb' : '') . '.webp';
     }
 
-    // $pedida comes from the "capa" radio: "h:<name>" (existing photo) or "n:<i>" (i-th new photo).
-    // Falls back to the current cover, then to the first photo.
+    // $pedida vem do radio "capa": "h:<nome>" (foto existente) ou "n:<i>" (i-esima foto nova).
+    // Se faltar, fica a capa atual e, depois, a primeira foto.
     public static function capa(array $todas, array $novas, mixed $pedida, ?string $atual): ?string
     {
         $pedida = is_string($pedida) ? $pedida : '';

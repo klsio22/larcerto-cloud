@@ -3,10 +3,10 @@ declare(strict_types=1);
 
 namespace LarCerto\Services;
 
-// Checks a photo without decoding it, before GD spends memory on it.
+// Confere a foto sem decodificar, antes de o GD gastar memoria com ela.
 final class ValidadorImagem
 {
-    public const MAX_BYTES = 20 * 1024 * 1024;   // = upload_max_filesize in php/larcerto.ini
+    public const MAX_BYTES = 20 * 1024 * 1024;   // = upload_max_filesize em php/larcerto.ini
     public const MAX_PIXELS = 40_000_000;
     public const TIPOS = ['image/jpeg' => IMAGETYPE_JPEG, 'image/png' => IMAGETYPE_PNG, 'image/webp' => IMAGETYPE_WEBP];
 

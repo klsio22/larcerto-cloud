@@ -1,8 +1,6 @@
 # Ciclo de vida do lab: prep, status, start, stop e fix-horizon.
-# Carregado pelo larcerto.sh; so define funcoes e variaveis.
 # shellcheck shell=bash
 
-# Unidades systemd kolla-* (list-unit-files sobrevive a reboot / disable).
 list_kolla_unit_files() {
   if ! command -v systemctl >/dev/null 2>&1; then
     return 0
@@ -11,7 +9,6 @@ list_kolla_unit_files() {
     | awk '$1 ~ /^kolla-.*\.service$/ { print $1 }'
 }
 
-
 cmd_fix_horizon() {
   step "Remover container horizon (resolve 409 Conflict no recreate)"
   docker_cmd rm -f horizon 2>/dev/null || true
@@ -19,7 +16,6 @@ cmd_fix_horizon() {
   echo "Pronto. Recria com: ./larcerto.sh deploy"
   echo "(Se Horizon já abria no browser e estava healthy, podes ignorar e só usar o login.)"
 }
-
 
 cmd_prep() {
   step "prep: dummy0 + rede do host + OVS do host fora do caminho"
@@ -33,7 +29,6 @@ cmd_prep() {
   echo "  ./larcerto.sh post-deploy"
   echo "(deploy/up/post-deploy ja aplicam fix-wired no fim)"
 }
-
 
 cmd_status() {
   local nif ext
@@ -77,13 +72,12 @@ cmd_status() {
   fi
 }
 
-
 cmd_stop() {
   local REMOVE_AFTER_STOP=false
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --remove) REMOVE_AFTER_STOP=true; shift ;;
-      --disable-kolla-services) shift ;; # já é o padrão (compat)
+      --disable-kolla-services) shift ;; # ja e o padrao (compatibilidade)
       -h|--help)
         echo "Uso: larcerto.sh stop [--remove]"
         echo "Para kolla-*, desabilita autostart no boot e para os containers."
@@ -138,12 +132,9 @@ cmd_stop() {
   fi
 }
 
-
-# /dev/kvm para o qemu do nova_libvirt. O Kolla instala a regra 99-kolla-kvm.rules com GROUP="42427" (o gid do
-# qemu dentro do container), mas o systemd-udevd 258+ ignora GROUP= de grupo que nao existe no host ("Failed to
-# resolve group '42427', ignoring"): o /dev/kvm fica com o grupo kvm do host e as VMs nascem em ERROR com
-# "Could not access KVM kernel module: Permission denied" (visto em 29/11/2026). Cria o grupo kolla-qemu com esse
-# gid, recarrega o udev e reaplica a regra; se ainda assim o grupo nao mudar, faz o chgrp (vale ate o reboot).
+# A regra udev do Kolla poe /dev/kvm em GROUP=42427, que o systemd-udevd 258+ ignora quando o grupo
+# nao existe no host (VMs falham com "Could not access KVM kernel module"): criar kolla-qemu com esse
+# gid e reaplicar a regra; chgrp como reserva (ate o reboot).
 KVM_DEV="${KVM_DEV:-/dev/kvm}"
 KOLLA_KVM_RULE="${KOLLA_KVM_RULE:-/etc/udev/rules.d/99-kolla-kvm.rules}"
 kvm_grupo_kolla() {
@@ -194,7 +185,6 @@ cmd_start() {
   local libvirt_up=0
   grep -qx nova_libvirt <<<"$("${DOCKER[@]}" ps --format '{{.Names}}')" && libvirt_up=1
   if stop_host_libvirt; then
-    # O nova_libvirt que ja rodava ficou ligado ao virtlogd do host: reinicia para ele usar o proprio.
     if [[ "${libvirt_up}" -eq 1 ]]; then
       "${DOCKER[@]}" restart nova_libvirt >/dev/null
       "${DOCKER[@]}" restart nova_compute >/dev/null

@@ -6,20 +6,31 @@ Entrypoint único do lab AIO (dummy0, OVS host, testes, stop/start, fixes e depl
 ./larcerto.sh <comando> [opções]
 ```
 
-Código: [`../larcerto.sh`](../larcerto.sh). O `larcerto.sh` só carrega os módulos de `scripts/` com `source`, imprime o `usage` e despacha o comando. Cada assunto fica num arquivo:
+Código: [`../larcerto.sh`](../larcerto.sh). O `larcerto.sh` só carrega os módulos de `scripts/` com `source`, imprime o `usage` e despacha o comando.
 
-| Módulo | Origem | Conteúdo |
-|--------|--------|----------|
-| [`scripts/common.sh`](../scripts/common.sh) | compartilhado | `step`, `run_as_root`, `docker_cmd`, `read_globals` |
-| [`scripts/lab/rede.sh`](../scripts/lab/rede.sh) | `larcerto.sh` | `dummy0` (e `dummy1`, a rede do host), `fix-wired`, `ext-net`, `dns-host` |
-| [`scripts/lab/ovs.sh`](../scripts/lab/ovs.sh) | `larcerto.sh` | `fix-ovs`, `test-ovs` e leitura das portas da `br-ex` |
-| [`scripts/lab/ciclo.sh`](../scripts/lab/ciclo.sh) | `larcerto.sh` | `prep`, `status`, `start`, `stop`, `fix-horizon` |
-| [`scripts/lab/install.sh`](../scripts/lab/install.sh) | `larcerto.sh` | `install` (7 etapas), `up` (13), `--from` em cada um, `install-app` (8 etapas, `--from`), `start-app` (religa a instalação), `recreate-app` (apaga e recria a infra da app) |
-| [`scripts/lab/cert.sh`](../scripts/lab/cert.sh) | `larcerto.sh` | `cert` (`status`, `renew`, `renew --new-ca`, `trust`, `cloud`) do certificado da LarCerto e do Horizon |
-| [`scripts/lab/clean.sh`](../scripts/lab/clean.sh) | `larcerto.sh` | `clean-kolla` (e a etapa do `install`): containers do Kolla sem imagem e processos órfãos do Kolla (nome antigo: `limpa-kolla`, apelido) |
-| [`scripts/lab/vms.sh`](../scripts/lab/vms.sh) | `larcerto.sh` | `vms`: lista as VMs do projeto `larcerto` (só leitura) |
-| [`scripts/kolla/kolla.sh`](../scripts/kolla/kolla.sh) | wrapper Kolla removido | `bootstrap-servers`, `prechecks`, `deploy`, `post-deploy`, `stop-kolla` |
-| [`scripts/kolla/zorin_facts.py`](../scripts/kolla/zorin_facts.py) | wrapper Kolla removido | facts do Zorin para o Kolla |
+## Arquivos dos scripts
+
+A descrição de cada arquivo fica aqui, e não em comentários no meio do código. Nos scripts sobra
+só uma linha de cabeçalho por arquivo e o "porquê" que o código não mostra, sempre em inglês (spec
+`lab-comentarios`). As mensagens que os scripts imprimem continuam em pt-BR.
+
+| Arquivo | Quem usa | O que faz |
+|---------|----------|-----------|
+| [`larcerto.sh`](../larcerto.sh) | o aluno | entrada única: carrega os módulos, imprime o `usage` e despacha o comando; nomes antigos viram apelidos com aviso |
+| [`scripts/common.sh`](../scripts/common.sh) | todos os módulos | `step`, `run_as_root` (root sem senha: `NOPASSWD`, senão Docker+`nsenter`, senão `sudo` interativo), `docker_cmd`, `read_globals` e `stop_host_libvirt` (para o libvirt do host sem `disable`: volta no boot) |
+| [`scripts/lab/rede.sh`](../scripts/lab/rede.sh) | `larcerto.sh` | `dummy0` (Neutron), `dummy1` (rede só do host, com o VIP; o IP do host é `<3 primeiros octetos do VIP>.1/24`), `fix-wired`, `ext-net` (NAT das floating IPs pela placa da rota padrão, regras com comentário para remover depois) e `dns-host` (split DNS de `*.larcerto.com.br` para a VM `dns`, não persiste no reboot); `wait_vip` espera o Keystone no VIP (`VIP_WAIT`, padrão 90 s) |
+| [`scripts/lab/ovs.sh`](../scripts/lab/ovs.sh) | `larcerto.sh` | `fix-ovs`, `test-ovs` e leitura das portas da `br-ex` (`warn` ou `fail` quando a placa de gerência está nela) |
+| [`scripts/lab/ciclo.sh`](../scripts/lab/ciclo.sh) | `larcerto.sh` | `prep`, `status`, `start`, `stop`, `fix-horizon`; o `start` corrige o grupo do `/dev/kvm` (regra udev do Kolla com `GROUP=42427`) e reinicia o `nova_libvirt` se ele estava preso ao `virtlogd` do host |
+| [`scripts/lab/install.sh`](../scripts/lab/install.sh) | `larcerto.sh` | `install` (7 etapas), `up` (13), `install-app`, `start-app`, `recreate-app` e `clear-all`; cada etapa roda numa subshell e, se falhar, imprime o bloco de falha: `Dica:` (o que houve), `Para ver:` (comandos para investigar) e `Para continuar:` (o que rodar antes de retomar com `--from`) |
+| [`scripts/lab/cert.sh`](../scripts/lab/cert.sh) | `larcerto.sh` | `cert status` (só lê; sai 1 se falta arquivo, 2 se a cadeia não confere, venceu ou o `web` serve outro), `renew` (`--new-ca` faz cópia de `files/pki/` antes), `trust` (importa a CA nos bancos NSS do usuário e cria o `~/.pki/nssdb` dos Chromium nativos) e `cloud` (emite na VM `ca` o certificado do Horizon e entrega ao HAProxy do Kolla como `haproxy.pem`) |
+| [`scripts/lab/clean.sh`](../scripts/lab/clean.sh) | `larcerto.sh` (`clean-kolla` e etapa do `install`) | tira do caminho restos de um Kolla quebrado que travam o `prechecks`: containers do Kolla cuja imagem sumiu, processos de container que o Docker esqueceu (num `docker-<id>.scope`, segurando portas do VIP) e sockets órfãos do libvirt em `/run/libvirt`; nunca apaga volumes |
+| [`scripts/lab/imagem.sh`](../scripts/lab/imagem.sh) | `cloud/project.sh` | imagem do Ubuntu conferida pela assinatura do `SHA256SUMS` e pelo hash (ver [Segurança do lab](nuvem-larcerto.md#segurança-do-lab)) |
+| [`scripts/lab/vms.sh`](../scripts/lab/vms.sh) | `larcerto.sh` | `vms`: lista as VMs do projeto `larcerto` pela API (o floating IP muda a cada `apply`), só leitura |
+| [`scripts/kolla/kolla.sh`](../scripts/kolla/kolla.sh) | `larcerto.sh` | `venv` (cria o venv do Kolla e o `passwords.yml` só se faltar), `bootstrap-servers`, `prechecks`, `pull`, `deploy`, `post-deploy`, `stop-kolla`; confere o hostname e devolve ao usuário os `openrc`/`clouds.yaml` que o `post-deploy` grava como root |
+| [`scripts/kolla/zorin_facts.py`](../scripts/kolla/zorin_facts.py) | `scripts/kolla/kolla.sh` | ajusta os facts do Ansible coletados no Zorin para o Kolla tratar como Ubuntu Noble; sem o fact `service_mgr`, assume `systemd` |
+| [`cloud/project.sh`](../cloud/project.sh) | etapa `project` do `up` | como admin (idempotente): rede externa `public`, flavor `ds1G`, imagem `ubuntu-22.04`, projeto `larcerto`, grupo `devops` + usuário `devops1` e quotas; gera `cloud/secrets/clouds.yaml` (fora do git) para o Terraform |
+| [`tests/cloud-checks.sh`](../tests/cloud-checks.sh) | etapa `checks` do `up` e o aluno | provas só de leitura com a nuvem montada (`bash tests/cloud-checks.sh [check ...]`) |
+| [`tests/app-checks.sh`](../tests/app-checks.sh) | só o aluno | provas da app local (Compose em `app/`); apaga os dados do Compose local. Desfazer: `docker compose -f app/compose.yml down -v --rmi local` (e `docker image rm mariadb:12.3 php:8.4-apache php:8.4-cli`) |
 
 Os arquivos de `scripts/` só definem funções e variáveis: nada roda ao carregá-los.
 

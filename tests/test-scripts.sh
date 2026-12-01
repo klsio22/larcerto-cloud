@@ -2476,21 +2476,21 @@ PY
 
 APP_COMMENTS="${PROJECT_DIR}/tests/app_comments.py"
 
-test_app_comments_english() {
+test_app_comments_portuguese() {
   local bad n
-  bad="$("${REAL_PY}" "${APP_COMMENTS}" pt)" || { fail "comentarios em portugues:" "${bad}"; return 1; }
-  # O detector enxerga cada sintaxe de comentario: um comentario em portugues por tipo de arquivo.
+  bad="$("${REAL_PY}" "${APP_COMMENTS}" en)" || { fail "comentarios em ingles:" "${bad}"; return 1; }
+  # O detector enxerga cada sintaxe de comentario: um comentario em ingles por tipo de arquivo.
   local d="${T}/app"
   mkdir -p "${d}"
-  printf '<?php\n// Confere a foto antes de gravar.\necho 1;\n' >"${d}/a.php"
-  printf 'let x = 1; // valida o campo do formulario\n' >"${d}/b.js"
-  printf '/* Cores da pagina */\nbody { color: red; }\n' >"${d}/c.css"
-  printf -- '-- Tabela unica da app\nSELECT 1;\n' >"${d}/d.sql"
-  printf 'services:\n  web:   # sobe o servico da app\n    image: x\n' >"${d}/compose.yml"
-  printf '; Limite das fotos\nmemory_limit = 1M\n' >"${d}/e.ini"
-  printf '#!/usr/bin/env bash\n# Gera o CSS sem Node\ntrue\n' >"${d}/f.sh"
-  n="$(APP_DIR="${d}" "${REAL_PY}" "${APP_COMMENTS}" pt | cut -d: -f1 | sort -u | wc -l)"
-  [[ "${n}" -eq 7 ]] || fail "detector achou ${n} de 7 arquivos com comentario em portugues"
+  printf '<?php\n// Check the photo before writing.\necho 1;\n' >"${d}/a.php"
+  printf 'let x = 1; // only the form field\n' >"${d}/b.js"
+  printf '/* Colors of the page */\nbody { color: red; }\n' >"${d}/c.css"
+  printf -- '-- The only table\nSELECT 1;\n' >"${d}/d.sql"
+  printf 'services:\n  web:   # starts the app service\n    image: x\n' >"${d}/compose.yml"
+  printf '; Limit of the photos\nmemory_limit = 1M\n' >"${d}/e.ini"
+  printf '#!/usr/bin/env bash\n# Builds the CSS without Node\ntrue\n' >"${d}/f.sh"
+  n="$(APP_DIR="${d}" "${REAL_PY}" "${APP_COMMENTS}" en | cut -d: -f1 | sort -u | wc -l)"
+  [[ "${n}" -eq 7 ]] || fail "detector achou ${n} de 7 arquivos com comentario em ingles"
 }
 
 test_app_comments_lean() {

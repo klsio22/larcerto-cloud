@@ -1,10 +1,7 @@
-# cert: ver (status), renovar (renew, com --new-ca para trocar a CA) e confiar no navegador (trust)
-# do certificado wildcard da LarCerto, e emitir e entregar ao HAProxy do Kolla o do Horizon (cloud).
-# A CA e os certificados saem da VM ca (papel ca, easy-rsa) e ficam em ansible/files/pki/ (fora do git).
-# Carregado pelo larcerto.sh (SCRIPT_DIR = raiz do repo); so define funcoes e variaveis. Funcoes sem o prefixo cmd_, que fica para os comandos do ciclo do lab.
+# cert: status, renew (--new-ca), trust e cloud dos certificados da LarCerto (ver docs/larcerto.sh.md).
 # shellcheck shell=bash
 
-# Mesmos valores do install.sh, para o modulo funcionar sem depender da ordem dos source no larcerto.sh.
+# Mesmos valores do install.sh, para este modulo nao depender da ordem dos source no larcerto.sh.
 HOSTS_INI="${HOSTS_INI:-${SCRIPT_DIR}/ansible/inventory/hosts.ini}"
 ANSIBLE_PLAYBOOK_BIN="${ANSIBLE_PLAYBOOK_BIN:-${VENV_PATH:-$HOME/venvs/kolla}/bin/ansible-playbook}"
 CERT_PKI_DIR="${SCRIPT_DIR}/ansible/files/pki"
@@ -14,37 +11,27 @@ CERT_DOMAIN="larcerto.com.br"
 CERT_NOME_NSS="CA LarCerto"
 CERT_WARN_DAYS="${CERT_WARN_DAYS:-30}"
 CERT_BANCOS=()
-# Horizon (cert cloud): certificado proprio, servido pelo HAProxy do Kolla no VIP.
 CERT_CLOUD="${CERT_PKI_DIR}/cloud.crt"
 CERT_CLOUD_KEY="${CERT_PKI_DIR}/cloud.key"
 CERT_CLOUD_FQDN="cloud.${CERT_DOMAIN}"
 KOLLA_NODE_CONFIG="${KOLLA_NODE_CONFIG:-/etc/kolla}"
 
-
 cert_uso() {
   echo "Uso: ./larcerto.sh cert [status|renew [--new-ca [--yes]]|trust|cloud]" >&2
 }
 
-
-# CN de um certificado (sem o prefixo "commonName").
 cert_cn() {
   openssl x509 -in "$1" -noout -subject -nameopt multiline 2>/dev/null | sed -n 's/^ *commonName *= *//p' || true
 }
 
-
-# Primeira linha da extensao SAN, sem espacos; vazio se o certificado nao tem SAN (a CA).
 cert_san() {
   openssl x509 -in "$1" -noout -ext subjectAltName 2>/dev/null | sed -n '2s/^ *//p' || true
 }
 
-
-# Impressao digital SHA-256 de um certificado local.
 cert_fp() {
   openssl x509 -in "$1" -noout -fingerprint -sha256 2>/dev/null | cut -d= -f2 || true
 }
 
-
-# Data de fim (epoch) de um certificado; sai 1 se o arquivo nao le.
 cert_fim_epoch() {
   local end
   end="$(openssl x509 -in "$1" -noout -enddate 2>/dev/null | cut -d= -f2)" || return 1
@@ -52,25 +39,17 @@ cert_fim_epoch() {
   date -d "${end}" +%s
 }
 
-
-# IP do floating IP do web no hosts.ini (vazio se o inventario nao existe).
 cert_web_ip() {
   [[ -f "${HOSTS_INI}" ]] || return 0
   awk '/^\[/{f = ($0 == "[web]")} f && /ansible_host=/{sub(/.*ansible_host=/, ""); print $1; exit}' "${HOSTS_INI}"
 }
 
-
-# Impressao digital do certificado servido em <ip>:443 com o SNI <nome> (padrao: o dominio da app);
-# vazio = sem resposta em 5 s.
 cert_fp_servido() {
   [[ -n "$1" ]] || return 0
   timeout 5 openssl s_client -connect "$1:443" -servername "${2:-${CERT_DOMAIN}}" </dev/null 2>/dev/null \
     | openssl x509 -noout -fingerprint -sha256 2>/dev/null | cut -d= -f2 || true
 }
 
-
-# Uma entrada do status. Grava CERT_DIAS (dias restantes), CERT_VENCIDO (1 se ja expirou) e
-# CERT_ILEGIVEL (1 se o arquivo nao le como certificado).
 cert_mostra() {
   local rotulo="$1" arq="$2" agora="$3" fim cn san
   cn="$(cert_cn "${arq}")"
@@ -92,8 +71,6 @@ cert_mostra() {
   printf '  valido ate: %s (dias restantes: %s)\n' "$(date -u -d "@${fim}" '+%Y-%m-%d %H:%M UTC')" "${CERT_DIAS}"
 }
 
-
-# status: so le. Sai 1 se falta arquivo; 2 se a cadeia nao confere, expirou ou o web serve outro; 0 no resto.
 cert_status() {
   local agora rc=0 faltam=0 f saida ip fp_local fp_servido
   for f in "${CERT_CA}" "${CERT_LEAF}"; do
@@ -143,9 +120,6 @@ cert_status() {
   return "${rc}"
 }
 
-
-# Bloco do Horizon no status. Sem cloud.crt so informa; sai 1 se a cadeia nao confere, venceu,
-# nao le ou o VIP serve outro certificado.
 cert_status_cloud() {
   local agora="$1" saida fp_servido ruim=0
   if [[ ! -f "${CERT_CLOUD}" ]]; then
@@ -174,25 +148,19 @@ cert_status_cloud() {
   return "${ruim}"
 }
 
-
-# VIP do Kolla (onde o HAProxy serve o Horizon).
 cert_vip() {
   read_globals kolla_internal_vip_address 10.99.0.250
 }
 
-
-# Roda o site.yml so nas VMs ca e web, com as variaveis extra recebidas.
 cert_ansible() {
   cert_ansible_em ca,web "$@"
 }
 
-# Roda o site.yml so nas VMs de <limit>, com as variaveis extra recebidas.
 cert_ansible_em() {
   local limite="$1"
   shift
   (cd "${SCRIPT_DIR}/ansible" && "${ANSIBLE_PLAYBOOK_BIN}" site.yml --limit "${limite}" "$@")
 }
-
 
 cert_exige_hosts() {
   if [[ ! -f "${HOSTS_INI}" ]]; then
@@ -201,7 +169,7 @@ cert_exige_hosts() {
   fi
 }
 
-# Renovar sem a CA guardada faria a VM criar outra CA sem aviso: so o --new-ca pode fazer isso.
+# Renovar sem a CA salva faria a VM criar outra CA sem avisar: so o --new-ca pode fazer isso.
 cert_exige_ca() {
   if [[ ! -f "${CERT_PKI_DIR}/ca.key" ]]; then
     echo "Falta: ${CERT_PKI_DIR}/ca.key: a CA nasce na etapa infra. Termine o ./larcerto.sh up (ou ./larcerto.sh install-app) e rode de novo." >&2
@@ -210,8 +178,6 @@ cert_exige_ca() {
   fi
 }
 
-
-# Troca a CA: confirmacao, copia de seguranca de files/pki/ e so depois o Ansible com ca_new=true.
 cert_troca_ca() {
   local sem_pergunta="$1" resp backup f rc=0
   if [[ "${sem_pergunta}" -eq 0 ]]; then
@@ -246,8 +212,6 @@ cert_troca_ca() {
   return "${rc}"
 }
 
-
-# renew [--new-ca [--yes]]: emite de novo o certificado com a mesma CA, ou troca a CA.
 cert_renew() {
   local nova=0 sem_pergunta=0 arg rc=0
   for arg in "$@"; do
@@ -278,9 +242,7 @@ cert_renew() {
   cert_status
 }
 
-
-# Bancos NSS do usuario: Firefox (nativo em ~/.mozilla ou ~/.config/mozilla, flatpak, snap), ~/.pki/nssdb (Brave/Chromium nativos) e
-# <app>/data/pki/nssdb dos Chromium em flatpak (ex.: com.brave.Browser), que nao leem o ~/.pki do host.
+# Navegadores Chromium em Flatpak leem <app>/data/pki/nssdb, nao o ~/.pki do host.
 cert_bancos_nss() {
   local d
   CERT_BANCOS=()
@@ -296,11 +258,8 @@ cert_bancos_nss() {
   shopt -u nullglob
 }
 
-
-# Brave/Chrome/Chromium (e Edge, Vivaldi, Opera) nativos leem a CA de ~/.pki/nssdb, mas nao criam esse banco
-# sozinhos. Sem ele o trust pulava o navegador sem aviso (o Firefox cria o banco no perfil e funcionava).
-# Com um desses navegadores instalado e sem o banco, cria um vazio (sem senha, como o Chromium usa).
-# Nunca mexe num banco que ja existe. CERT_CHROMIUM_BINS troca a lista (testes).
+# Navegadores Chromium nativos leem ~/.pki/nssdb, mas nem sempre o criam (o Firefox cria o dele):
+# criar um vazio quando faltar, sem tocar em um existente.
 CERT_CHROMIUM_BINS="${CERT_CHROMIUM_BINS:-brave-browser brave google-chrome google-chrome-stable chromium chromium-browser microsoft-edge vivaldi opera}"
 cert_cria_nssdb() {
   local db="${HOME}/.pki/nssdb" bin achou=""
@@ -325,8 +284,6 @@ cert_cria_nssdb() {
   return 0
 }
 
-
-# Importa ca.crt num banco: imprime importado, ja estava, substituido ou falhou. Sempre sai 0.
 cert_importa() {
   local db="sql:$1" nova_fp atual_fp trocou=0
   nova_fp="$(cert_fp "${CERT_CA}")"
@@ -354,8 +311,6 @@ cert_importa() {
   fi
 }
 
-
-# trust: grava a CA nos bancos NSS do usuario (sem sudo). Sai 1 sem certutil, sem ca.crt ou se um banco falhar.
 cert_trust() {
   local db status falhou=0
   if ! command -v certutil >/dev/null 2>&1; then
@@ -390,8 +345,6 @@ cert_trust() {
   return "${falhou}"
 }
 
-
-# 0 se cloud.crt e cloud.key existem, o certificado confere com a CA, nao venceu e a chave e do par.
 cert_cloud_valido() {
   [[ -f "${CERT_CLOUD}" && -f "${CERT_CLOUD_KEY}" ]] || return 1
   openssl verify -CAfile "${CERT_CA}" "${CERT_CLOUD}" >/dev/null 2>&1 || return 1
@@ -400,11 +353,8 @@ cert_cloud_valido() {
     == "$(openssl pkey -in "${CERT_CLOUD_KEY}" -pubout 2>/dev/null)" ]]
 }
 
-
-# Entrega o certificado ao HAProxy do Kolla: <node_config>/haproxy/haproxy.pem (cert + CA + chave,
-# root 600), que o kolla_set_configs copia para dentro do container a cada start. Com o frontend 443 ja
-# criado pelo deploy, reinicia o haproxy para ler o .pem novo; sem ele, o proximo deploy cria o frontend
-# (o template so sai com o .pem presente) e o proprio Kolla reinicia o haproxy.
+# O kolla_set_configs copia o haproxy.pem para o container a cada start; o frontend 443 so existe
+# com o .pem la, entao reiniciar o haproxy agora ou deixar o proximo deploy criar o frontend.
 cert_cloud_instala() {
   local destino="${KOLLA_NODE_CONFIG}/haproxy/haproxy.pem"
   local frontend="${KOLLA_NODE_CONFIG}/haproxy/services.d/horizon-https.cfg"
@@ -439,8 +389,6 @@ cert_cloud_instala() {
   echo "Pronto: https://${CERT_CLOUD_FQDN}"
 }
 
-
-# cloud: emite (se preciso) na VM ca o certificado do Horizon e entrega ao HAProxy do Kolla.
 cert_cloud() {
   local rc=0
   cert_exige_hosts || return 1
@@ -464,8 +412,6 @@ cert_cloud() {
   cert_cloud_instala
 }
 
-
-# Ponto de entrada de ./larcerto.sh cert [subcomando]
 cert_main() {
   local sub="${1:-status}"
   if [[ $# -gt 0 ]]; then

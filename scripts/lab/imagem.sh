@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Imagem do Ubuntu conferida (assinatura do SHA256SUMS e hash). Ver docs/nuvem-larcerto.md, "Seguranca do lab".
+# Imagem do Ubuntu conferida pela assinatura do SHA256SUMS e pelo hash da imagem.
 
 IMAGEM_CHAVEIRO="${IMAGEM_CHAVEIRO:-/usr/share/keyrings/ubuntu-cloudimage-keyring.gpg}"
 

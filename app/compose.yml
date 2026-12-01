@@ -1,6 +1,6 @@
-# Local environment, independent of the cloud. Usage: see README.md.
-# This host's Docker has no bridge or iptables, so web shares db's network: they talk over
-# 127.0.0.1 and both ports are published on db.
+# Ambiente local, independente da nuvem. Uso: ver README.md.
+# O Docker deste host nao tem bridge nem iptables, entao o web divide a rede do db: eles conversam
+# por 127.0.0.1 e as duas portas sao publicadas no db.
 name: larcerto
 
 services:
@@ -8,7 +8,7 @@ services:
     image: larcerto-web
     build:
       context: .
-      network: host             # GD libraries; run.sh builds it, Compose v5 bake refuses this
+      network: host             # bibliotecas do GD; o run.sh faz o build, o bake do Compose v5 recusa isto
     network_mode: "service:db"
     environment:
       - DB_HOST=127.0.0.1
@@ -28,8 +28,8 @@ services:
   db:
     image: mariadb:12.3
     ports:
-      - "127.0.0.1:8088:80"     # app; host 8080 is Horizon
-      - "127.0.0.1:3307:3306"   # DBeaver; host 3306 is Kolla's MariaDB
+      - "127.0.0.1:8088:80"     # app; a 8080 do host e o Horizon
+      - "127.0.0.1:3307:3306"   # DBeaver; a 3306 do host e o MariaDB do Kolla
     environment:
       - MARIADB_DATABASE=larcerto
       - MARIADB_USER=larcerto

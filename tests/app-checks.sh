@@ -1,11 +1,5 @@
 #!/usr/bin/env bash
-# Provas do ambiente local da app (Docker Compose em app/, independente da nuvem).
-# Cria containers, volumes e imagem no host: so roda a mao, pelo aluno.
-# Atencao: apaga os dados do Compose local (schema mexe na tabela e
-# persistencia faz down -v, que leva banco e fotos).
-# Uso: bash tests/app-checks.sh [check ...]   (sem argumento: todos, na ordem)
-# Desfazer: docker compose -f app/compose.yml down -v --rmi local
-#           (+ docker image rm mariadb:12.3 php:8.4-apache php:8.4-cli para as imagens baixadas)
+# Checagens da app local (Docker Compose em app/); so o aluno: apaga os dados locais do Compose.
 set -uo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -20,8 +14,6 @@ trap 'rm -rf "${T}"' EXIT
 [[ -f "${APP_DIR}/.env" ]] || { echo "Sem ${APP_DIR}/.env: cp app/.env.example app/.env" >&2; exit 2; }
 DB_PASSWORD="$(sed -n 's/^DB_PASSWORD=//p' "${APP_DIR}/.env")"
 
-# ---------------------------------------------------------------- apoio
-
 sql() {
   "${COMPOSE[@]}" exec -T -e MYSQL_PWD="${DB_PASSWORD}" db \
     mariadb -ularcerto --batch --skip-column-names -e "$1" larcerto
@@ -35,7 +27,6 @@ csrf_from() {
   grep -oP -m1 'name="csrf" value="\K[0-9a-f]+' <<<"$(page "$1")"
 }
 
-# post <caminho> <campos curl...>: imprime o codigo HTTP; corpo em $BODY
 post() {
   local caminho="$1"
   shift
@@ -45,14 +36,12 @@ post() {
 code_of() { curl -sS -o "${BODY}" -w '%{http_code}' "${BASE}$1"; }
 
 campos() {
-  # campos <titulo> [preco] [tipo]: imovel valido, com preco/tipo trocaveis
   printf '%s\n' --form-string "titulo=$1" --form-string "preco=${2:-750}" \
     --form-string "tipo=${3:-kitnet}" --form-string "bairro=Centro" \
     --form-string "campus=UTFPR" --form-string "anunciante_nome=Teste" \
     --form-string "anunciante_tipo=locador" --form-string "verificado=1"
 }
 
-# criar <titulo> [args curl...]: anuncia e imprime o id do novo imovel
 criar() {
   local titulo="$1" token url args
   shift
@@ -63,7 +52,6 @@ criar() {
   grep -oP '/imoveis/\K[0-9]+$' <<<"${url}"
 }
 
-# jpeg <arquivo> <largura> <altura>: JPEG gerado pela GD do container web
 jpeg() {
   "${COMPOSE[@]}" exec -T web php -r '
     [, $l, $a] = $argv; $i = imagecreatetruecolor((int) $l, (int) $a);
@@ -75,8 +63,6 @@ up_wait() {
   docker build --network host -q -t larcerto-web "${APP_DIR}" >/dev/null 2>&1 &&
     "${COMPOSE[@]}" up -d --no-build --wait >/dev/null 2>&1
 }
-
-# ---------------------------------------------------------------- checks (CRUD)
 
 check_lint84() {
   docker run --rm --network none -v "${APP_DIR}:/app:ro" php:8.4-cli \
@@ -110,7 +96,6 @@ check_filtros() {
   html="$(page '/?max=700&tipo=kitnet')" || return 1
   pares="$(grep -oP 'data-preco="\K[^"]+(?=" data-tipo="kitnet")' <<<"${html}")"
   [[ -n "${pares}" ]] || return 1
-  # Nenhum card fora do filtro: todos kitnet e todos ate 700.
   [[ "$(grep -c 'data-tipo=' <<<"${html}")" -eq "$(wc -l <<<"${pares}")" ]] || return 1
   awk '$1 > 700 { bad = 1 } END { exit bad }' <<<"${pares}" || return 1
   html="$(page '/?bairro=Centro')" || return 1
@@ -156,7 +141,6 @@ check_crud() {
 }
 
 check_persistencia() {
-  # imovel e foto no volume larcerto_uploads
   local titulo="Persistencia $$" id foto
   jpeg "${T}/p.jpg" 1200 900 || return 1
   id="$(criar "${titulo}" -F "fotos[]=@${T}/p.jpg")"
@@ -170,8 +154,6 @@ check_persistencia() {
   up_wait && [[ "$(count)" == "22" ]]
 }
 
-# ---------------------------------------------------------------- checks (MVC e fotos)
-
 check_php_ext() {
   local mods ini
   mods="$("${COMPOSE[@]}" exec -T web php -m)" || return 1
@@ -182,7 +164,6 @@ check_php_ext() {
 }
 
 check_schema() {
-  # banco da versao anterior (9 campos) simulado tirando a capa; o schema devolve a coluna sem perder linhas
   local antes colunas
   antes="$(count)" || return 1
   sql 'ALTER TABLE imoveis DROP COLUMN IF EXISTS capa' || return 1
@@ -195,7 +176,6 @@ check_schema() {
 }
 
 check_fotos_gd() {
-  # GD real (container web): orientacao, tamanho, miniatura, sem EXIF/GPS, recusas.
   "${COMPOSE[@]}" exec -T web php <<'PHP'
 <?php
 require '/var/www/larcerto/backend/Services/ValidadorImagem.php';
@@ -284,7 +264,6 @@ check_fotos_http() {
   capa="$(grep -oP -m1 "src=\"\K/uploads/${id}/[0-9a-f]{32}_thumb\.webp" <<<"$(page /)")"
   [[ -n "${capa}" ]] || return 1
   [[ "$(curl -sS -o /dev/null -w '%{http_code} %{content_type}' "${BASE}${capa}")" == "200 image/webp" ]] || return 1
-  # 21 MB: 422; 4 x 17 MB (68 MB > post_max_size): 413 com mensagem
   truncate -s 21M "${T}/21mb.jpg" && truncate -s 17M "${T}/17mb.jpg"
   token="$(csrf_from /imoveis/novo)"
   mapfile -t args < <(campos "Grande")
@@ -293,7 +272,6 @@ check_fotos_http() {
   code="$(post /imoveis --form-string "csrf=${token}" "${args[@]}" -F "fotos[]=@${T}/17mb.jpg" \
     -F "fotos[]=@${T}/17mb.jpg" -F "fotos[]=@${T}/17mb.jpg" -F "fotos[]=@${T}/17mb.jpg")"
   [[ "${code}" == "413" ]] && grep -q 'Envie menos fotos por vez' "${BODY}" || return 1
-  # .php dentro da pasta de fotos nao executa nem e servido
   "${COMPOSE[@]}" exec -T web sh -c "echo '<?php echo \"PHP-EXECUTOU\";' > /var/www/larcerto/storage/uploads/${id}/teste.php" || return 1
   code="$(code_of "/uploads/${id}/teste.php")"
   "${COMPOSE[@]}" exec -T web rm -f "/var/www/larcerto/storage/uploads/${id}/teste.php"

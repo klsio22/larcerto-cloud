@@ -1,5 +1,4 @@
-# Comandos Kolla (venv, bootstrap-servers, prechecks, pull, deploy, post-deploy, stop-kolla) via kolla-ansible.
-# Carregado pelo larcerto.sh; so define funcoes e variaveis. Sem o antigo wrapper na raiz.
+# Comandos do Kolla (venv, bootstrap-servers, prechecks, pull, deploy, post-deploy, stop-kolla) via kolla-ansible.
 # shellcheck shell=bash
 
 INVENTORY="${INVENTORY:-${SCRIPT_DIR}/all-in-one}"
@@ -13,7 +12,6 @@ OS_RELEASE="${OS_RELEASE:-/etc/os-release}"
 VENV_PATH="${VENV_PATH:-$HOME/venvs/kolla}"
 KOLLA_BIN="${KOLLA_BIN:-${VENV_PATH}/bin/kolla-ansible}"
 
-# Temporarios dos facts do Zorin; removidos em qualquer saida (inclusive falha do Kolla).
 FACTS_DIR=""
 FACTS_FILE=""
 kolla_cleanup() {
@@ -42,13 +40,11 @@ kolla_check_prereqs() {
   fi
 }
 
-# ---- venv: o passo "Install dependencies" do quickstart do Kolla, num comando.
 VENV_PYTHON="${VENV_PYTHON:-python3}"
 KOLLA_ANSIBLE_SRC="${KOLLA_ANSIBLE_SRC:-git+https://opendev.org/openstack/kolla-ansible@master}"
 OPENSTACK_CONSTRAINTS="${OPENSTACK_CONSTRAINTS:-https://releases.openstack.org/constraints/upper/master}"
 VENV_APT_PKGS="python3-venv python3-dev git gcc libffi-dev libssl-dev libdbus-glib-1-dev libnss3-tools"
 
-# Pacotes do sistema que o venv precisa. So confere: o apt (sudo) fica com o aluno.
 venv_check_system() {
   local -a falta=()
   if ! command -v "${VENV_PYTHON}" >/dev/null 2>&1; then
@@ -66,7 +62,6 @@ venv_check_system() {
   return 1
 }
 
-# O Kolla suporta o Python padrao dos sistemas da support matrix (Ubuntu 24.04 e Rocky 10: 3.12; Debian 13: 3.13).
 venv_python_warning() {
   local v
   v="$("${VENV_PYTHON}" -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
@@ -76,7 +71,7 @@ venv_python_warning() {
   esac
 }
 
-# passwords.yml so quando falta: regenerar trocaria as senhas de um Kolla ja implantado.
+# passwords.yml so se faltar: gerar de novo trocaria as senhas de um Kolla ja implantado.
 venv_passwords() {
   [[ -f "${PASSWORDS_FILE}" ]] && return 0
   local example="${VENV_PATH}/share/kolla-ansible/etc_examples/kolla/passwords.yml"
@@ -92,7 +87,6 @@ venv_passwords() {
   echo "Gerado: ${PASSWORDS_FILE} (senhas do Kolla, fora do git)"
 }
 
-# ./larcerto.sh venv: cria o venv do Kolla; refaz so o que falta (a marca diz que terminou).
 cmd_venv() {
   if [[ $# -gt 0 ]]; then
     echo "Uso: ./larcerto.sh venv   (caminho: VENV_PATH=${VENV_PATH}; Python: VENV_PYTHON=${VENV_PYTHON})" >&2
@@ -107,7 +101,6 @@ cmd_venv() {
   fi
 
   venv_check_system || exit 1
-  # sem pip = criacao parou no meio: o venv do python3 completa a pasta existente
   if [[ ! -x "${bin}/pip" ]]; then
     venv_python_warning
     step "Criando o venv em ${VENV_PATH}"
@@ -121,15 +114,14 @@ cmd_venv() {
   kolla_ensure_py_module dbus dbus-python
   step "Colecoes do Ansible (kolla-ansible install-deps)"
   kolla_own_collections
-  # install-deps chama ansible-galaxy pelo PATH: sem o venv ativado, so o bin do venv o tem
+  # O install-deps chama o ansible-galaxy do PATH, e so o venv tem.
   PATH="${bin}:${PATH}" "${bin}/kolla-ansible" install-deps
   : >"${mark}"
   venv_passwords
   echo "venv OK: ${VENV_PATH}"
 }
 
-# Versoes antigas rodavam o kolla-ansible (root) gravando __pycache__ de root nas colecoes da home, e
-# o install-deps (ansible-galaxy --force) falhava ao reinstalar: devolve a pasta ao usuario antes.
+# Um kolla-ansible como root pode deixar __pycache__ do root nas colecoes e quebrar o install-deps: devolver antes.
 kolla_own_collections() {
   local dir="${HOME}/.ansible/collections"
   [[ -d "${dir}" ]] || return 0
@@ -139,7 +131,6 @@ kolla_own_collections() {
   run_as_root chmod -R u+rwX "${dir}"
 }
 
-# ensure_py_module <modulo> <pacote pip>: instala no venv se o import falhar.
 kolla_ensure_py_module() {
   local module="$1"
   local package="$2"
@@ -148,8 +139,7 @@ kolla_ensure_py_module() {
   fi
 }
 
-# Zorin OS reporta facts fora do esperado pelo Kolla.
-# Geramos facts completos uma vez e apenas ajustamos os campos de distro/familia.
+# O Zorin informa facts que o Kolla nao espera: montar os facts completos uma vez e corrigir so distro e familia.
 kolla_build_zorin_facts() {
   if [[ "${FORCE_UBUNTU_FACTS}" != "true" ]] || ! grep -qi '^ID=zorin' "${OS_RELEASE}" 2>/dev/null; then
     return 0
@@ -186,9 +176,7 @@ kolla_run_step() {
     cmd+=(-e "@${FACTS_FILE}")
   fi
 
-  # Kolla precisa de root (become). Sem sudo NOPASSWD, usa Docker+nsenter.
-  # PYTHONDONTWRITEBYTECODE: como root, o Python gravava __pycache__ de root nas colecoes da home do
-  # usuario, e o clear-all nao conseguia apaga-las.
+  # PYTHONDONTWRITEBYTECODE: como root, o Python gravava __pycache__ do root nas colecoes do usuario.
   run_as_root env \
     "PATH=${VENV_PATH}/bin:${PATH}" \
     "HOME=${ORIGINAL_HOME}" \
@@ -200,7 +188,6 @@ kolla_run_step() {
     "${cmd[@]}"
 }
 
-# kolla_run <acao>: roda as etapas Kolla da acao (sem o fix-wired/ext-net, que e do cmd_kolla).
 kolla_run() {
   local action="$1"
   local steps=()
@@ -231,9 +218,8 @@ kolla_run() {
   [[ "${action}" != post-deploy ]] || kolla_own_config
 }
 
-# O post-deploy do Kolla grava os openrc e o clouds.yaml com dono = quem roda o Ansible (root, aqui) e
-# modo 0600: o usuario nao le, e o openstack responde "Cloud kolla-admin was not found". Devolve ao
-# usuario so o que ele nao consegue ler (o modo 0600 fica).
+# O post-deploy grava openrc e clouds.yaml como root com modo 0600 ("Cloud kolla-admin was not
+# found"): devolver ao usuario so o que ele nao consegue ler.
 kolla_own_config() {
   local f who
   local -a presos=()
@@ -246,14 +232,11 @@ kolla_own_config() {
   run_as_root chown "$(id -u "${who}"):$(id -g "${who}")" "${presos[@]}"
 }
 
-# O Kolla (precheck do rabbitmq) exige que o hostname resolva so para o IP do network_interface.
-# No Ubuntu, o /etc/hosts vem com "127.0.1.1 <hostname>": quem troca isso e o bootstrap
-# (role etc_hosts do Kolla). So leitura: para antes do Ansible, com o comando que resolve.
+# precheck do rabbitmq: o hostname tem de resolver so para o IP da network_interface (o bootstrap ajusta o /etc/hosts).
 kolla_check_hostname() {
   local ifc ip host got
   ifc="$(network_iface)"
   ip="$(ip -4 -o addr show "${ifc}" 2>/dev/null | awk '{ split($4, a, "/"); print a[1]; exit }')"
-  # sem IP na interface: o proprio Kolla reclama dela com mensagem melhor
   [[ -n "${ip}" ]] || return 0
   host="$(hostname)"
   host="${host%%.*}"
@@ -264,8 +247,7 @@ kolla_check_hostname() {
   return 1
 }
 
-# O papel docker do bootstrap-servers grava "bridge": "none" no daemon.json (roles/docker do
-# openstack.kolla). Com isso e o hostname certo, o host ja esta preparado e o install pula o bootstrap-servers.
+# O bootstrap-servers grava "bridge": "none" no daemon.json: com isso e o hostname certo, o install pula a etapa.
 DOCKER_DAEMON_JSON="${DOCKER_DAEMON_JSON:-/etc/docker/daemon.json}"
 kolla_host_preparado() {
   grep -qE '"bridge"[[:space:]]*:[[:space:]]*"none"' "${DOCKER_DAEMON_JSON}" 2>/dev/null || return 1
@@ -274,17 +256,14 @@ kolla_host_preparado() {
 
 cmd_kolla() {
   local action="$1"
-  # network_interface dummy* (modo isolado): o bootstrap grava o IP dela no /etc/hosts e o
-  # prechecks/deploy poem o VIP nela, entao ela precisa existir antes (maquina nova sem prep).
+  # A network_interface dummy tem de existir antes: o bootstrap grava o IP dela no /etc/hosts e o prechecks poe o VIP nela.
   case "${action}" in
     bootstrap|prechecks|deploy) host_net_up ;;
   esac
   case "${action}" in
     prechecks|deploy) kolla_check_hostname || exit 1 ;;
   esac
-  # Com set -e, uma falha em kolla_run encerra o larcerto.sh com o mesmo codigo do kolla-ansible.
   kolla_run "${action}"
-  # Padrao do lab AIO: apos subir a nuvem, NIC de gestao fora do br-ex.
   case "${action}" in
     deploy|post-deploy)
       echo

@@ -1,11 +1,9 @@
 #!/usr/bin/env bash
-# Entrypoint único do lab AIO (dummy0, OVS host, testes, stop, fixes).
-# Uso: ./larcerto.sh <comando> [opções]
+# Ponto de entrada unico do lab LarCerto (comandos: docs/larcerto.sh.md).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-# Módulos: só definem funções e variáveis (nada roda ao carregar).
 # shellcheck source=scripts/common.sh
 source "${SCRIPT_DIR}/scripts/common.sh"
 # shellcheck source=scripts/lab/rede.sh
@@ -24,7 +22,6 @@ source "${SCRIPT_DIR}/scripts/lab/cert.sh"
 source "${SCRIPT_DIR}/scripts/lab/vms.sh"
 # shellcheck source=scripts/lab/clean.sh
 source "${SCRIPT_DIR}/scripts/lab/clean.sh"
-
 
 usage() {
   cat <<'EOF'
@@ -134,7 +131,7 @@ case "${ACTION}" in
     cmd_kolla bootstrap "$@"
     ;;
   clean-kolla) cmd_clean_kolla "$@" ;;
-  limpa-kolla) # apelido do nome antigo
+  limpa-kolla) # nome antigo
     echo "AVISO: limpa-kolla agora e clean-kolla; rodando o mesmo" >&2
     cmd_clean_kolla "$@"
     ;;
@@ -143,7 +140,6 @@ case "${ACTION}" in
   *)
     echo "Comando desconhecido: ${ACTION}" >&2
     usage >&2
-    # "install app" em vez de "install-app": a dica sai depois da ajuda, para ficar visivel.
     case "${ACTION}-${1:-}" in
       install-app|start-app|recreate-app|clear-all)
         echo "Voce quis dizer: ./larcerto.sh ${ACTION}-$1 (com hifen)" >&2

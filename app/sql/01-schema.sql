@@ -1,5 +1,5 @@
--- Single table, at most 10 columns (REQ05). Photos are files in storage/uploads/<id>/; capa holds the cover's name.
--- Runs on the first Compose start and on every Ansible apply, so it must stay idempotent.
+-- Uma tabela so, com no maximo 10 colunas (REQ05). Fotos sao arquivos em storage/uploads/<id>/; capa guarda o nome da principal.
+-- Roda no primeiro start do Compose e a cada apply do Ansible, entao tem de continuar idempotente.
 CREATE TABLE IF NOT EXISTS imoveis (
   id              INT AUTO_INCREMENT PRIMARY KEY,
   titulo          VARCHAR(120) NOT NULL,
@@ -13,5 +13,5 @@ CREATE TABLE IF NOT EXISTS imoveis (
   capa            CHAR(32) NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- Databases created before the photos feature get the column; no-op otherwise.
+-- Bancos criados antes das fotos ganham a coluna; nos demais nao faz nada.
 ALTER TABLE imoveis ADD COLUMN IF NOT EXISTS capa CHAR(32) NULL;

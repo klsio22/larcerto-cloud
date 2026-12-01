@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Comentarios do codigo da app (poucos, em ingles, so com o porque).
+"""Comentarios do codigo da app (poucos, em portugues, so com o porque).
 
 Uso:
   python3 tests/app_comments.py list   # arquivo:linha: comentario (uma linha fisica por saida)
   python3 tests/app_comments.py hash   # sha256 de cada arquivo sem comentarios nem linhas em branco
-  python3 tests/app_comments.py pt     # comentarios com cara de portugues (sai 1 se houver)
+  python3 tests/app_comments.py en     # comentarios com cara de ingles (sai 1 se houver)
 APP_DIR troca a pasta da app (fora de um repositorio git, le todos os arquivos dela).
 
 PHP: comentarios pelo token_get_all do php do host. Outros arquivos: pela sintaxe de comentario
@@ -19,7 +19,7 @@ import sys
 from pathlib import Path
 
 APP = Path(os.environ.get("APP_DIR") or Path(__file__).resolve().parent.parent / "app")
-PT_WORDS = set("de da das dos que nao para com sem uma um os ao na nos pelo pela ou entao quando isso fica vai sao tem mas esta este essa esse ainda depois cada mesmo todo toda ja deve pode campo foto fotos formulario valida".split())
+EN_WORDS = set("the and with that when only never without from which is are not of".split())
 SKIP = {"README.md"}
 
 PHP_SPLIT = r"""
@@ -97,9 +97,9 @@ def main():
     elif cmd == "hash":
         for rel, p in files():
             print(hashlib.sha256(code(rel, p).encode()).hexdigest(), rel)
-    elif cmd == "pt":
+    elif cmd == "en":
         bad = [(rel, n, t) for rel, n, t in comments()
-               if re.search(r"[áàâãéêíóôõúçÁÀÂÃÉÊÍÓÔÕÚÇ]", t) or PT_WORDS & set(re.findall(r"[a-z]+", t.lower()))]
+               if EN_WORDS & set(re.findall(r"[a-z]+", re.sub(r'"[^"]*("|$)|--[a-z-]+', "", t).lower()))]
         for rel, n, text in bad:
             print(f"{rel}:{n}: {text}")
         sys.exit(1 if bad else 0)
