@@ -3,7 +3,7 @@ declare(strict_types=1);
 
 namespace LarCerto\Services;
 
-// Re-encoding drops all EXIF (GPS included) and anything hidden in the original file.
+// Recodificar descarta todo o EXIF (inclusive GPS) e qualquer coisa escondida no arquivo original.
 final class ProcessadorImagem
 {
     public const LADO_MAX = 1920;
@@ -24,10 +24,10 @@ final class ProcessadorImagem
         if (!$img instanceof \GdImage) {
             throw new \RuntimeException('Não foi possível ler a foto.');
         }
-        // Downscale before rotating and free the original: a 40 MP photo takes ~160 MB in GD,
-        // and rotating it would need a second copy (over the 256M memory_limit).
+        // Reduzir antes de girar e liberar o original: uma foto de 40 MP ocupa ~160 MB no GD,
+        // e girar exigiria uma segunda copia (acima do memory_limit de 256M).
         [$l, $a] = [imagesx($img), imagesy($img)];
-        $fator = min(1, self::LADO_MAX / max($l, $a));   // never upscale
+        $fator = min(1, self::LADO_MAX / max($l, $a));   // nunca amplia
         $grande = $this->copiar($img, 0, 0, $l, $a, (int) round($l * $fator), (int) round($a * $fator));
         unset($img);
         if ($tipo === IMAGETYPE_JPEG) {
@@ -35,7 +35,7 @@ final class ProcessadorImagem
         }
         [$l, $a] = [imagesx($grande), imagesy($grande)];
 
-        // Thumbnail: largest centered 4:3 crop, then 640x480.
+        // Miniatura: maior recorte 4:3 centralizado, depois 640x480.
         $escala = min($l / self::MINI_L, $a / self::MINI_A);
         [$rl, $ra] = [(int) floor(self::MINI_L * $escala), (int) floor(self::MINI_A * $escala)];
         $mini = $this->copiar($grande, intdiv($l - $rl, 2), intdiv($a - $ra, 2), $rl, $ra, self::MINI_L, self::MINI_A);
@@ -46,11 +46,11 @@ final class ProcessadorImagem
         }
     }
 
-    // Phones store photos sideways and set the EXIF orientation, which GD ignores.
+    // Celulares gravam a foto deitada e marcam a orientacao no EXIF, que o GD ignora.
     private function orientar(\GdImage $img, string $tmp): \GdImage
     {
         $orientacao = (int) ((@exif_read_data($tmp) ?: [])['Orientation'] ?? 1);
-        // imagerotate is counter-clockwise: 270 = 90 degrees clockwise.
+        // imagerotate gira no sentido anti-horario: 270 = 90 graus no horario.
         $angulo = match ($orientacao) {
             3       => 180,
             5, 6    => 270,
@@ -60,7 +60,7 @@ final class ProcessadorImagem
         if ($angulo !== 0) {
             $img = imagerotate($img, $angulo, 0);
         }
-        // 2 and 4 only flip; 5 and 7 rotate, then flip.
+        // 2 e 4 so espelham; 5 e 7 giram e depois espelham.
         if (in_array($orientacao, [2, 4, 5, 7], true)) {
             imageflip($img, $orientacao === 4 ? IMG_FLIP_VERTICAL : IMG_FLIP_HORIZONTAL);
         }
@@ -71,7 +71,7 @@ final class ProcessadorImagem
     {
         $nova = imagecreatetruecolor($novoL, $novoA);
         imagealphablending($nova, false);
-        imagesavealpha($nova, true);   // keep PNG/WebP transparency
+        imagesavealpha($nova, true);   // mantem a transparencia de PNG/WebP
         imagecopyresampled($nova, $img, 0, 0, $x, $y, $novoL, $novoA, $l, $a);
         return $nova;
     }

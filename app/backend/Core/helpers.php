@@ -1,8 +1,8 @@
 <?php
 declare(strict_types=1);
-// Global on purpose, so templates can call e() and preco() directly.
+// Globais de proposito, para os templates chamarem e() e preco() direto.
 
-// Every value printed in a view goes through e() (XSS).
+// Todo valor impresso numa view passa por e() (XSS).
 function e(mixed $valor): string
 {
     return htmlspecialchars((string) $valor, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');

@@ -58,7 +58,7 @@ test('ciclo anuncia com foto, edita e exclui', function () {
         ->assertSee('Anúncio atualizado.')
         ->assertSee($novo);
 
-    // Playwright dismisses confirm() dialogs by default, which would cancel the delete.
+    // O Playwright recusa os dialogos confirm() por padrao, o que cancelaria a exclusao.
     $page->script('window.confirm = () => true');
     $page->press('Excluir anúncio')
         ->assertSee('Anúncio excluído.')

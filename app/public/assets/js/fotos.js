@@ -1,4 +1,4 @@
-// Downscales large photos before upload. Without JS the server receives and resizes the original.
+// Reduz fotos grandes antes do envio. Sem JS o servidor recebe e redimensiona o original.
 (function () {
   'use strict';
 
@@ -15,7 +15,7 @@
     try {
       imagem = await createImageBitmap(arquivo, { imageOrientation: 'from-image' });
     } catch (falha) {
-      return arquivo; // the server rejects it with a message
+      return arquivo; // o servidor recusa com uma mensagem
     }
     const maior = Math.max(imagem.width, imagem.height);
     if (maior <= LADO_MAX && arquivo.size <= LIMITE_BYTES) {
@@ -29,7 +29,7 @@
     canvas.getContext('2d').drawImage(imagem, 0, 0, canvas.width, canvas.height);
     imagem.close();
 
-    // JPEG where the browser cannot encode WebP; the server re-encodes to WebP anyway.
+    // JPEG quando o navegador nao codifica WebP; o servidor recodifica para WebP de qualquer forma.
     let saida = await blob(canvas, 'image/webp');
     if (!saida || saida.type !== 'image/webp') {
       saida = await blob(canvas, 'image/jpeg');
@@ -136,7 +136,7 @@
       input.files = lista.files;
     }
 
-    // Puts the cover first, the rest after it, and keeps a checked radio on the cover.
+    // Poe a capa primeiro, o resto depois, e mantem marcado o radio da capa.
     function posicionar() {
       const todas = figuras();
       let capa = todas.find((figura) => radioDe(figura).checked && !marcada(figura));

@@ -1,5 +1,5 @@
--- The 22 listings from the LarCerto MVP (an earlier HTML/JS prototype).
--- Only loaded into an empty table: the first Compose start, or Ansible when COUNT(*) = 0.
+-- Os 22 anuncios do MVP da LarCerto (um prototipo anterior em HTML/JS).
+-- So carregados com a tabela vazia: no primeiro start do Compose, ou pelo Ansible quando COUNT(*) = 0.
 SET NAMES utf8mb4;
 
 INSERT INTO imoveis (titulo, tipo, preco, bairro, campus, verificado, anunciante_nome, anunciante_tipo) VALUES

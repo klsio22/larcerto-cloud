@@ -26,7 +26,7 @@ final class Imovel
         'imobiliaria' => 'Imobiliária',
     ];
 
-    // Suggestions only: the form accepts any neighbourhood.
+    // So sugestoes: o formulario aceita qualquer bairro.
     public const BAIRROS = [
         'Alto Cascavel', 'Alto da XV', 'Batel', 'Bonsucesso', 'Boqueirão', 'Cascavel', 'Centro',
         'Conradinho', 'Dos Estados', 'Industrial', 'Industrial Xarquinho', 'Jardim das Américas',
@@ -76,7 +76,7 @@ final class Imovel
         if (!isset(self::TIPOS[$dados['tipo']])) {
             $erros['tipo'] = 'Escolha um tipo da lista.';
         }
-        // Round like DECIMAL(8,2), otherwise 0.001 would be stored as 0.00.
+        // Arredondar como o DECIMAL(8,2), senao 0.001 seria gravado como 0.00.
         $preco = is_numeric($dados['preco']) ? round((float) $dados['preco'], 2) : 0.0;
         if ($preco <= 0 || $preco > self::PRECO_MAX) {
             $erros['preco'] = 'Informe um aluguel maior que zero.';
@@ -99,7 +99,7 @@ final class Imovel
         return [$dados, $erros];
     }
 
-    // 1..$max UTF-8 characters without mbstring, which the VM does not install.
+    // 1..$max caracteres UTF-8 sem mbstring, que a VM nao instala.
     private static function tamanhoOk(string $texto, int $max): bool
     {
         return preg_match('/^.{1,' . $max . '}$/us', $texto) === 1;
@@ -117,7 +117,7 @@ final class Imovel
             $where[] = 'bairro = ?';
             $params[] = $filtros['bairro'];
         }
-        // Listings open to any campus match every campus filter.
+        // Anuncios abertos a qualquer campus entram em todo filtro de campus.
         if (isset(self::CAMPI[$filtros['campus']]) && $filtros['campus'] !== 'Qualquer campus') {
             $where[] = "(campus = ? OR campus = 'Qualquer campus')";
             $params[] = $filtros['campus'];

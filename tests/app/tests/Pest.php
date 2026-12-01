@@ -3,7 +3,7 @@ declare(strict_types=1);
 
 pest()->browser()->timeout(10000);
 
-// The plugin only serves relative paths for Laravel apps, so every visit gets an absolute URL.
+// O plugin so serve caminhos relativos para apps Laravel, entao cada visita recebe uma URL absoluta.
 function url(string $path = '/'): string
 {
     return rtrim(getenv('APP_URL') ?: 'http://127.0.0.1:8088', '/') . $path;
@@ -33,7 +33,7 @@ function excluir(mixed $page): void
     $page->press('Excluir anúncio')->assertSee('Anúncio excluído.');
 }
 
-// Adds generated files to the photo field the way a user selection does (one change event).
+// Poe arquivos gerados no campo de fotos como a selecao do usuario faz (um evento change).
 function selecionar(mixed $page, int $quantos, string $prefixo, int $bytes = 0): void
 {
     $page->script(<<<JS
@@ -71,13 +71,13 @@ function figuras(mixed $page, int $esperadas): void
         JS))->toBe($esperadas);
 }
 
-// JS expression for the first photo of the form that is not the cover (the gallery's first photo).
+// Expressao JS da primeira foto do formulario que nao e a capa (a primeira da galeria).
 function galeriaJs(): string
 {
     return "[...document.querySelectorAll('#previa-fotos figure')].find((f) => !f.querySelector('input[name=capa]').checked)";
 }
 
-// Creates a listing with one photo per name (fixtures in order), the first one as cover; returns its id.
+// Cria um anuncio com uma foto por nome (fixtures na ordem), a primeira como capa; devolve o id.
 function anuncioComFotos(array $nomes): int
 {
     $page = preencher(visit(url('/imoveis/novo')), 'E2E Form ' . bin2hex(random_bytes(3)));

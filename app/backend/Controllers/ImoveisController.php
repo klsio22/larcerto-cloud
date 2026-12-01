@@ -175,7 +175,7 @@ final class ImoveisController extends Controller
         return $this->fotos->existe($id, $imovel['capa']) ? FotosImovel::url($id, $imovel['capa'], true) : null;
     }
 
-    // Above post_max_size PHP drops $_POST and $_FILES entirely, CSRF token included.
+    // Acima do post_max_size o PHP descarta $_POST e $_FILES inteiros, inclusive o token CSRF.
     private function postGrandeDemais(): bool
     {
         $limite = (string) ini_get('post_max_size');

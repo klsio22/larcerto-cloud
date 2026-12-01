@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Local app checks (Docker Compose in app/); student only: deletes the local Compose data.
+# Checagens da app local (Docker Compose em app/); so o aluno: apaga os dados locais do Compose.
 set -uo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

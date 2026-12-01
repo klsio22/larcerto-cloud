@@ -1,4 +1,4 @@
-// Small carousel for [data-slider]: arrows, "n / total" counter, arrow keys and mouse/touch drag.
+// Carrossel pequeno para [data-slider]: setas, contador "n / total", teclas de seta e arraste com mouse/toque.
 (function () {
   'use strict';
 

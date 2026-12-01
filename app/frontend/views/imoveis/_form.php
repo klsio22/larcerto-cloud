@@ -1,5 +1,5 @@
 <?php
-// Shared by novo.php and editar.php; $id is null when creating.
+// Usado por novo.php e editar.php; $id e null na criacao.
 use LarCerto\Models\Imovel;
 
 $erro = fn (string $campo): string => isset($erros[$campo]) ? 'campo-erro' : '';
