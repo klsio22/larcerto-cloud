@@ -1,4 +1,4 @@
-# Host OVS and the openvswitch_* containers: fix-ovs, test-ovs and the br-ex ports.
+# OVS do host e containers openvswitch_*: fix-ovs, test-ovs e as portas da br-ex.
 # shellcheck shell=bash
 
 ovs_db_running() {

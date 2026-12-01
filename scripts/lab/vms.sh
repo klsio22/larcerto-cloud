@@ -1,5 +1,5 @@
-# vms: read-only list of the larcerto project VMs.
-# Reads the API, not the inventory: the floating IP changes on every new apply.
+# vms: lista, so para leitura, as VMs do projeto larcerto.
+# Le a API, nao o inventario: o floating IP muda a cada apply novo.
 # shellcheck shell=bash
 
 VMS_PUBLIC_CIDR="${EXT_NET_CIDR:-172.24.4.0/24}"

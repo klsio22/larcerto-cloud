@@ -1,4 +1,4 @@
-# Lab lifecycle: prep, status, start, stop and fix-horizon.
+# Ciclo de vida do lab: prep, status, start, stop e fix-horizon.
 # shellcheck shell=bash
 
 list_kolla_unit_files() {
@@ -77,7 +77,7 @@ cmd_stop() {
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --remove) REMOVE_AFTER_STOP=true; shift ;;
-      --disable-kolla-services) shift ;; # already the default (compat)
+      --disable-kolla-services) shift ;; # ja e o padrao (compatibilidade)
       -h|--help)
         echo "Uso: larcerto.sh stop [--remove]"
         echo "Para kolla-*, desabilita autostart no boot e para os containers."
@@ -132,9 +132,9 @@ cmd_stop() {
   fi
 }
 
-# Kolla's udev rule sets /dev/kvm to GROUP=42427, which systemd-udevd 258+ ignores when the group does
-# not exist on the host (VMs fail with "Could not access KVM kernel module"): create kolla-qemu with that
-# gid and reapply the rule; chgrp as a fallback (until reboot).
+# A regra udev do Kolla poe /dev/kvm em GROUP=42427, que o systemd-udevd 258+ ignora quando o grupo
+# nao existe no host (VMs falham com "Could not access KVM kernel module"): criar kolla-qemu com esse
+# gid e reaplicar a regra; chgrp como reserva (ate o reboot).
 KVM_DEV="${KVM_DEV:-/dev/kvm}"
 KOLLA_KVM_RULE="${KOLLA_KVM_RULE:-/etc/udev/rules.d/99-kolla-kvm.rules}"
 kvm_grupo_kolla() {

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Single entry point of the LarCerto lab (commands: docs/larcerto.sh.md).
+# Ponto de entrada unico do lab LarCerto (comandos: docs/larcerto.sh.md).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -131,7 +131,7 @@ case "${ACTION}" in
     cmd_kolla bootstrap "$@"
     ;;
   clean-kolla) cmd_clean_kolla "$@" ;;
-  limpa-kolla) # old name alias
+  limpa-kolla) # nome antigo
     echo "AVISO: limpa-kolla agora e clean-kolla; rodando o mesmo" >&2
     cmd_clean_kolla "$@"
     ;;

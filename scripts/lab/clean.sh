@@ -1,11 +1,11 @@
-# clean-kolla: moves a broken Kolla out of the way before prechecks/deploy (see docs/larcerto.sh.md).
+# clean-kolla: tira um Kolla quebrado do caminho antes do prechecks/deploy (ver docs/larcerto.sh.md).
 # shellcheck shell=bash
 
 limpa_scope_e_kolla() {
   grep -q 'kolla_start' <<<"$(systemd-cgls --no-pager -u "$1" 2>/dev/null)"
 }
 
-# Only "No such image" counts: a transient Docker failure must not delete a healthy container.
+# So "No such image" conta: uma falha passageira do Docker nao pode apagar um container sadio.
 limpa_imagem_ausente() {
   local err
   if err="$(docker_cmd image inspect "$1" 2>&1 >/dev/null)"; then
@@ -33,7 +33,7 @@ limpa_sockets_libvirt() {
     [[ -S "${f}" ]] && socks+=("${f}")
   done
   [[ "${#socks[@]}" -gt 0 ]] || { echo 0; return 0; }
-  # Docker not answering: cannot tell whether nova_libvirt runs, so nothing is deleted.
+  # Docker sem resposta: nao da para saber se o nova_libvirt roda, entao nada e apagado.
   if ! u="$(docker_cmd ps -q --filter 'name=^nova_libvirt$' --filter status=running)"; then
     echo "Erro: o Docker nao respondeu sobre o nova_libvirt; sockets do libvirt ficam" >&2
     echo 0
@@ -56,7 +56,7 @@ cmd_clean_kolla() {
   fi
   local n=0 id img nome scope conhecidos lista rc
 
-  # Without Docker the known list would be empty and every Kolla scope would look orphaned.
+  # Sem o Docker a lista de conhecidos ficaria vazia e todo scope do Kolla pareceria orfao.
   if ! lista="$(docker_cmd ps -a --no-trunc --filter label=kolla_version --format '{{.ID}} {{.Image}} {{.Names}}')" \
     || ! conhecidos="$(docker_cmd ps -aq --no-trunc)"; then
     echo "Erro: o Docker nao respondeu; nada foi limpo" >&2

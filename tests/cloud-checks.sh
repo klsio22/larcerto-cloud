@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Read-only checks that need the cloud running.
+# Checagens so de leitura que precisam da nuvem no ar.
 set -uo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -47,13 +47,13 @@ check_https_ok() {
   grep -q 'LarCerto' <<<"${page}" && grep -qE 'class="resumo">[1-9][0-9]* imóve' <<<"${page}"
 }
 
-# Not in ALL: the Horizon certificate is optional and exists only after cert cloud + deploy.
+# Fora do ALL: o certificado do Horizon e opcional e so existe depois de cert cloud + deploy.
 check_https_cloud() {
   [[ "$(curl -sS -o /dev/null -w '%{http_code}' --cacert "${PKI}/ca.crt" \
     --resolve "cloud.${DOMAIN}:443:${VIP}" "https://cloud.${DOMAIN}/auth/login/")" == 200 ]]
 }
 
-# Prints only the stdout of a command that succeeded: the FAILED line carries stderr, not proof.
+# Imprime so o stdout de um comando que deu certo: a linha FAILED traz o stderr, nao e prova.
 on_vm() {
   (cd "${PROJECT_DIR}/ansible" && "${ANSIBLE}" "$1" -b -o -m ansible.builtin.command -a "$2" 2>/dev/null) \
     | sed -nE 's/^[^ ]+ \| (CHANGED|SUCCESS) \| rc=0 \| \(stdout\) //p'
@@ -67,7 +67,7 @@ check_php_version() {
 check_db_version_seed() {
   local out
   out="$(on_vm db "mariadb --batch --skip-column-names -e 'SELECT VERSION(); SELECT COUNT(*) FROM larcerto.imoveis'")"
-  # Multi-line output from the -o callback arrives with a literal \n.
+  # Saida de varias linhas do callback -o chega com \n literal.
   grep -qE '^12\.3' <<<"${out}" && [[ "$(sed 's/\\n/\n/g' <<<"${out}" | tail -1)" -gt 0 ]]
 }
 
@@ -77,7 +77,7 @@ check_php_gd_uploads() {
   grep -qx gd <<<"${mods}" && grep -qx exif <<<"${mods}" || return 1
   gd="$(on_vm web "php -r 'echo gd_info()[\"WebP Support\"] && gd_info()[\"JPEG Support\"] ? \"ok\" : \"nao\";'")"
   [[ "${gd}" == ok ]] || return 1
-  # Apache's php.ini and conf.d (what serves the app), not the CLI ones.
+  # O php.ini e o conf.d do Apache (o que serve a app), nao os da linha de comando.
   ini="$(on_vm web "env PHP_INI_SCAN_DIR=/etc/php/8.4/apache2/conf.d php -c /etc/php/8.4/apache2/php.ini -r 'echo implode(\" \", array_map(\"ini_get\", [\"upload_max_filesize\", \"post_max_size\", \"max_file_uploads\", \"memory_limit\"]));'")"
   [[ "${ini}" == "20M 64M 11 256M" ]] || return 1
   dono="$(on_vm web 'stat -c %U:%a /var/www/larcerto/storage/uploads')"

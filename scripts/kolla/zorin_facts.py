@@ -1,4 +1,4 @@
-# Makes Ansible facts collected on Zorin look like Ubuntu Noble to Kolla.
+# Faz os facts do Ansible coletados no Zorin parecerem Ubuntu Noble para o Kolla.
 """Normaliza facts do Ansible coletados no Zorin OS para o Kolla tratar como Ubuntu Noble.
 
 Uso: python3 zorin_facts.py <saida de `ansible -m setup --tree`>/localhost <arquivo de saida>
@@ -12,7 +12,7 @@ with open(src, "r", encoding="utf-8") as f:
     data = json.load(f)
 
 facts = data.get("ansible_facts", {})
-# Kolla reads unprefixed keys from ansible_facts; ansible-core prefixes many with "ansible_".
+# O Kolla le chaves sem prefixo em ansible_facts; o ansible-core prefixa muitas com "ansible_".
 for key, value in list(facts.items()):
     if key.startswith("ansible_"):
         short_key = key[len("ansible_"):]

@@ -1,7 +1,7 @@
-# cert: status, renew (--new-ca), trust and cloud for the LarCerto certificates (see docs/larcerto.sh.md).
+# cert: status, renew (--new-ca), trust e cloud dos certificados da LarCerto (ver docs/larcerto.sh.md).
 # shellcheck shell=bash
 
-# Same values as install.sh, so this module does not depend on the source order in larcerto.sh.
+# Mesmos valores do install.sh, para este modulo nao depender da ordem dos source no larcerto.sh.
 HOSTS_INI="${HOSTS_INI:-${SCRIPT_DIR}/ansible/inventory/hosts.ini}"
 ANSIBLE_PLAYBOOK_BIN="${ANSIBLE_PLAYBOOK_BIN:-${VENV_PATH:-$HOME/venvs/kolla}/bin/ansible-playbook}"
 CERT_PKI_DIR="${SCRIPT_DIR}/ansible/files/pki"
@@ -169,7 +169,7 @@ cert_exige_hosts() {
   fi
 }
 
-# Renewing without the stored CA would make the VM create another CA silently: only --new-ca may do that.
+# Renovar sem a CA salva faria a VM criar outra CA sem avisar: so o --new-ca pode fazer isso.
 cert_exige_ca() {
   if [[ ! -f "${CERT_PKI_DIR}/ca.key" ]]; then
     echo "Falta: ${CERT_PKI_DIR}/ca.key: a CA nasce na etapa infra. Termine o ./larcerto.sh up (ou ./larcerto.sh install-app) e rode de novo." >&2
@@ -242,7 +242,7 @@ cert_renew() {
   cert_status
 }
 
-# Flatpak Chromium browsers read <app>/data/pki/nssdb, not the host ~/.pki.
+# Navegadores Chromium em Flatpak leem <app>/data/pki/nssdb, nao o ~/.pki do host.
 cert_bancos_nss() {
   local d
   CERT_BANCOS=()
@@ -258,8 +258,8 @@ cert_bancos_nss() {
   shopt -u nullglob
 }
 
-# Native Chromium browsers read ~/.pki/nssdb but do not always create it (Firefox creates its own):
-# create an empty one when missing, never touching an existing one.
+# Navegadores Chromium nativos leem ~/.pki/nssdb, mas nem sempre o criam (o Firefox cria o dele):
+# criar um vazio quando faltar, sem tocar em um existente.
 CERT_CHROMIUM_BINS="${CERT_CHROMIUM_BINS:-brave-browser brave google-chrome google-chrome-stable chromium chromium-browser microsoft-edge vivaldi opera}"
 cert_cria_nssdb() {
   local db="${HOME}/.pki/nssdb" bin achou=""
@@ -353,8 +353,8 @@ cert_cloud_valido() {
     == "$(openssl pkey -in "${CERT_CLOUD_KEY}" -pubout 2>/dev/null)" ]]
 }
 
-# kolla_set_configs copies haproxy.pem into the container on every start; the 443 frontend exists only
-# once the .pem is there, so restart haproxy now or let the next deploy create the frontend.
+# O kolla_set_configs copia o haproxy.pem para o container a cada start; o frontend 443 so existe
+# com o .pem la, entao reiniciar o haproxy agora ou deixar o proximo deploy criar o frontend.
 cert_cloud_instala() {
   local destino="${KOLLA_NODE_CONFIG}/haproxy/haproxy.pem"
   local frontend="${KOLLA_NODE_CONFIG}/haproxy/services.d/horizon-https.cfg"

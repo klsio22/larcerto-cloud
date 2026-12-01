@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Lab script comments: English, few, code untouched (spec lab-comentarios).
+"""Comentarios dos scripts do lab: em portugues, poucos, codigo intacto (spec lab-comentarios).
 
-Usage: script_comments.py hash | english | lean [max]
+Usage: script_comments.py hash | portuguese | lean [max]
 """
 import ast
 import hashlib
@@ -20,11 +20,12 @@ FILES = [
 ]
 HEREDOC = re.compile(r"<<-?\s*['\"]?([A-Za-z_]+)['\"]?")
 INLINE = re.compile(r"\s+#\s.*$")
-PT = re.compile(
-    r"[áàâãéêíóôõúç]|\b(de|da|das|dos|que|nao|para|com|sem|uma|um|os|ao|na|nos|pelo|pela|ou|entao|quando|isso|"
-    r"fica|vai|sao|tem|mas|esta|este|essa|esse|ainda|depois|cada|mesmo|todo|toda|ja|deve|pode|aqui|antes|entre|porque)\b",
-    re.IGNORECASE,
-)
+# Palavras que so aparecem em texto em ingles; mensagens de erro entre aspas sao ignoradas.
+EN = re.compile(r"\b(the|and|with|that|when|only|never|without|from|which|is|are|not|of)\b", re.IGNORECASE)
+
+
+def english_hits(text: str) -> bool:
+    return bool(EN.search(re.sub(r'"[^"]*("|$)|--[a-z-]+', "", text)))
 
 
 def functional(s: str) -> bool:
@@ -69,7 +70,7 @@ def code_text(path: Path) -> str:
     keep = [l.strip() for l in src.splitlines() if functional(l.strip())]
     if path.suffix == ".py":
         return "\n".join(keep) + "\n" + ast.dump(ast.parse(src)) + "\n"
-    # The file alone must parse: a stray "}" would close the wrapper and run what follows.
+    # O arquivo sozinho tem de passar no parse: um "}" solto fecharia o envelope e rodaria o que vem depois.
     alone = subprocess.run(["bash", "--noprofile", "--norc", "-n", str(path)], capture_output=True, text=True)
     if alone.returncode != 0:
         raise SystemExit(f"{path}: bash -n: {alone.stderr.strip()}")
@@ -89,8 +90,8 @@ def main() -> int:
         for f in FILES:
             print(hashlib.sha256(code_text(ROOT / f).encode()).hexdigest(), f)
         return 0
-    if mode == "english":
-        bad = [(f, n, t) for f in FILES for n, t in comments(ROOT / f) if PT.search(t)]
+    if mode == "portuguese":
+        bad = [(f, n, t) for f in FILES for n, t in comments(ROOT / f) if english_hits(t)]
         for f, n, t in bad:
             print(f"{f}:{n}: {t}")
         return 1 if bad else 0

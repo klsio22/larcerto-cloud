@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Ubuntu image checked by the SHA256SUMS signature and the image hash.
+# Imagem do Ubuntu conferida pela assinatura do SHA256SUMS e pelo hash da imagem.
 
 IMAGEM_CHAVEIRO="${IMAGEM_CHAVEIRO:-/usr/share/keyrings/ubuntu-cloudimage-keyring.gpg}"
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Prepares the cloud as admin (idempotent): external network, flavor, image, project, devops1 and quotas.
+# Prepara a nuvem como admin (idempotente): rede externa, flavor, imagem, projeto, devops1 e cotas.
 set -euo pipefail
 
 CLOUD_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -59,8 +59,8 @@ if [[ ! -r "${OS_CLIENT_CONFIG_FILE}" ]]; then
   exit 1
 fi
 
-# Right after start, fix-wired reconnects the cable and the VIP drops for a few seconds: a failed
-# "show" would look like "missing" and the create would hit an existing resource.
+# Logo apos o start, o fix-wired reconecta o cabo e o VIP cai por alguns segundos: um "show" que
+# falha pareceria "nao existe" e o create bateria num recurso que ja existe.
 step "Esperando a API do OpenStack responder"
 api_ok=0
 api_err="$(mktemp)"
@@ -82,7 +82,7 @@ rm -f "${api_err}"
 err_file="$(mktemp)"
 trap 'rm -f "${err_file}"' EXIT
 
-# 409 "physnet1 is in use": an external network already exists; skip it.
+# 409 "physnet1 is in use": ja existe uma rede externa; pula.
 network_create_failed() {
   if grep -q 'is in use' "${err_file}"; then
     echo "    physnet1 ja tem uma rede externa: pulando a criacao de ${EXT_NET}"
@@ -110,7 +110,7 @@ fi
 step "Imagem ${IMAGE} (Ubuntu 22.04 jammy cloudimg)"
 image_status="$(os image show "${IMAGE}" -f value -c status 2>/dev/null || true)"
 if [[ -n "${image_status}" && "${image_status}" != "active" ]]; then
-  # An interrupted upload leaves the image queued/saving: recreate it.
+  # Um upload interrompido deixa a imagem em queued/saving: recria.
   echo "    imagem ${IMAGE} em '${image_status}', recriando"
   os image delete "${IMAGE}"
 fi

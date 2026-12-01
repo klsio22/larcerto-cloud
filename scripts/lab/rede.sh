@@ -1,4 +1,4 @@
-# Lab network: dummy0 (Neutron), dummy1 (host-only, VIP), br-ex (fix-wired), ext-net NAT and host split DNS.
+# Rede do lab: dummy0 (Neutron), dummy1 (so host, VIP), br-ex (fix-wired), NAT do ext-net e split DNS do host.
 # shellcheck shell=bash
 
 network_iface() {
@@ -25,7 +25,7 @@ host_net_cidr() {
 }
 
 uplink_iface() {
-  # No route makes ip exit non-zero: with pipefail that would stop larcerto.sh before the error message.
+  # Sem rota o ip sai com erro: com pipefail isso pararia o larcerto.sh antes da mensagem de erro.
   { ip route get 1.1.1.1 2>/dev/null || true; } | awk '{ for (i = 1; i < NF; i++) if ($i == "dev") { print $(i + 1); exit } }'
 }
 
@@ -41,11 +41,11 @@ host_net_up() {
   if ! grep -q "inet ${cidr} " <<<"$(ip -4 -o addr show "${nif}" 2>/dev/null)"; then
     run_as_root ip addr add "${cidr}" dev "${nif}"
   fi
-  # A dummy is created without MULTICAST: keepalived needs it for VRRP, else it disables the instance
-  # and the VIP never shows up.
+  # Uma dummy nasce sem MULTICAST: o keepalived precisa dele no VRRP, senao desativa a instancia
+  # e o VIP nunca aparece.
   if ! grep -qE '[<,]MULTICAST[,>]' <<<"$(ip -br link show "${nif}" 2>/dev/null)"; then
     run_as_root ip link set "${nif}" multicast on
-    # A running keepalived only rereads the interface when restarted.
+    # Um keepalived rodando so rele a interface quando reinicia.
     if grep -qx keepalived <<<"$(docker_cmd ps --format '{{.Names}}' 2>/dev/null)"; then
       docker_cmd restart keepalived >/dev/null
       echo "keepalived reiniciado (${nif} agora com multicast)."
@@ -57,8 +57,8 @@ host_net_up() {
   echo "${nif} ativa: ${cidr} (VIP $(vip_address))"
 }
 
-# keepalived brings the VIP back a few seconds after the containers: without waiting, Terraform fails
-# with "no route to host".
+# O keepalived traz o VIP de volta alguns segundos depois dos containers: sem esperar, o Terraform
+# falha com "no route to host".
 wait_vip() {
   local vip t0="${SECONDS}"
   vip="$(vip_address)"
@@ -159,7 +159,7 @@ EXT_NET_TAG="lab-ext-net"
 EXT_NET_WAIT="${EXT_NET_WAIT:-30}"
 IP_FORWARD_FILE="${IP_FORWARD_FILE:-/proc/sys/net/ipv4/ip_forward}"
 
-# DOCKER-USER when Docker manages iptables, else FORWARD (UFW or Docker may set it to DROP); rules at position 1.
+# DOCKER-USER quando o Docker gerencia o iptables, senao FORWARD (UFW ou Docker podem deixar em DROP); regras na posicao 1.
 forward_chain() {
   if run_as_root iptables -t filter -nL DOCKER-USER >/dev/null 2>&1; then
     echo DOCKER-USER
@@ -196,7 +196,7 @@ cmd_ext_net() {
   fi
   chain="$(forward_chain)"
 
-  # Each root command ends in "|| return 1": called inside "if !", the function runs without set -e.
+  # Todo comando como root termina em "|| return 1": chamada dentro de "if !", a funcao roda sem set -e.
   local table ch rule line
   if [[ "${mode}" == "down" ]]; then
     step "ext-net --down: removendo ${EXT_NET_GW} da br-ex e regras ${EXT_NET_TAG}"

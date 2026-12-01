@@ -1,4 +1,4 @@
-# Kolla commands (venv, bootstrap-servers, prechecks, pull, deploy, post-deploy, stop-kolla) via kolla-ansible.
+# Comandos do Kolla (venv, bootstrap-servers, prechecks, pull, deploy, post-deploy, stop-kolla) via kolla-ansible.
 # shellcheck shell=bash
 
 INVENTORY="${INVENTORY:-${SCRIPT_DIR}/all-in-one}"
@@ -71,7 +71,7 @@ venv_python_warning() {
   esac
 }
 
-# passwords.yml only when missing: regenerating would change the passwords of a deployed Kolla.
+# passwords.yml so se faltar: gerar de novo trocaria as senhas de um Kolla ja implantado.
 venv_passwords() {
   [[ -f "${PASSWORDS_FILE}" ]] && return 0
   local example="${VENV_PATH}/share/kolla-ansible/etc_examples/kolla/passwords.yml"
@@ -114,14 +114,14 @@ cmd_venv() {
   kolla_ensure_py_module dbus dbus-python
   step "Colecoes do Ansible (kolla-ansible install-deps)"
   kolla_own_collections
-  # install-deps calls ansible-galaxy from PATH, and only the venv has it.
+  # O install-deps chama o ansible-galaxy do PATH, e so o venv tem.
   PATH="${bin}:${PATH}" "${bin}/kolla-ansible" install-deps
   : >"${mark}"
   venv_passwords
   echo "venv OK: ${VENV_PATH}"
 }
 
-# A root kolla-ansible can leave root-owned __pycache__ in the collections and break install-deps: give them back first.
+# Um kolla-ansible como root pode deixar __pycache__ do root nas colecoes e quebrar o install-deps: devolver antes.
 kolla_own_collections() {
   local dir="${HOME}/.ansible/collections"
   [[ -d "${dir}" ]] || return 0
@@ -139,7 +139,7 @@ kolla_ensure_py_module() {
   fi
 }
 
-# Zorin reports facts Kolla does not expect: build full facts once and fix only distro and family.
+# O Zorin informa facts que o Kolla nao espera: montar os facts completos uma vez e corrigir so distro e familia.
 kolla_build_zorin_facts() {
   if [[ "${FORCE_UBUNTU_FACTS}" != "true" ]] || ! grep -qi '^ID=zorin' "${OS_RELEASE}" 2>/dev/null; then
     return 0
@@ -176,7 +176,7 @@ kolla_run_step() {
     cmd+=(-e "@${FACTS_FILE}")
   fi
 
-  # PYTHONDONTWRITEBYTECODE: as root, Python wrote root-owned __pycache__ into the user's collections.
+  # PYTHONDONTWRITEBYTECODE: como root, o Python gravava __pycache__ do root nas colecoes do usuario.
   run_as_root env \
     "PATH=${VENV_PATH}/bin:${PATH}" \
     "HOME=${ORIGINAL_HOME}" \
@@ -218,8 +218,8 @@ kolla_run() {
   [[ "${action}" != post-deploy ]] || kolla_own_config
 }
 
-# post-deploy writes openrc and clouds.yaml owned by root with mode 0600 ("Cloud kolla-admin was not
-# found"): give the user back only what they cannot read.
+# O post-deploy grava openrc e clouds.yaml como root com modo 0600 ("Cloud kolla-admin was not
+# found"): devolver ao usuario so o que ele nao consegue ler.
 kolla_own_config() {
   local f who
   local -a presos=()
@@ -232,7 +232,7 @@ kolla_own_config() {
   run_as_root chown "$(id -u "${who}"):$(id -g "${who}")" "${presos[@]}"
 }
 
-# rabbitmq precheck: the hostname must resolve only to the network_interface IP (bootstrap fixes /etc/hosts).
+# precheck do rabbitmq: o hostname tem de resolver so para o IP da network_interface (o bootstrap ajusta o /etc/hosts).
 kolla_check_hostname() {
   local ifc ip host got
   ifc="$(network_iface)"
@@ -247,7 +247,7 @@ kolla_check_hostname() {
   return 1
 }
 
-# bootstrap-servers writes "bridge": "none" to daemon.json: with that and the hostname right, install skips it.
+# O bootstrap-servers grava "bridge": "none" no daemon.json: com isso e o hostname certo, o install pula a etapa.
 DOCKER_DAEMON_JSON="${DOCKER_DAEMON_JSON:-/etc/docker/daemon.json}"
 kolla_host_preparado() {
   grep -qE '"bridge"[[:space:]]*:[[:space:]]*"none"' "${DOCKER_DAEMON_JSON}" 2>/dev/null || return 1
@@ -256,7 +256,7 @@ kolla_host_preparado() {
 
 cmd_kolla() {
   local action="$1"
-  # A dummy network_interface must exist first: bootstrap writes its IP to /etc/hosts and prechecks puts the VIP on it.
+  # A network_interface dummy tem de existir antes: o bootstrap grava o IP dela no /etc/hosts e o prechecks poe o VIP nela.
   case "${action}" in
     bootstrap|prechecks|deploy) host_net_up ;;
   esac

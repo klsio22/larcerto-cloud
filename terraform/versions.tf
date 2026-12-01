@@ -13,7 +13,7 @@ terraform {
   }
 }
 
-# Credenciais do devops1 via clouds.yaml gerado pelo cloud/bootstrap.sh
+# Credenciais do devops1 via clouds.yaml gerado pelo cloud/project.sh
 # (OS_CLIENT_CONFIG_FILE=cloud/secrets/clouds.yaml), em vez de senha no .tf.
 provider "openstack" {
   cloud = var.cloud

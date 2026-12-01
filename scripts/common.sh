@@ -1,4 +1,4 @@
-# Helpers shared by the scripts/ modules (sourced by larcerto.sh).
+# Funcoes comuns dos modulos de scripts/ (carregadas pelo larcerto.sh).
 # shellcheck shell=bash
 
 GLOBALS_YML="${SCRIPT_DIR}/kolla-config/globals.yml"
@@ -26,8 +26,8 @@ run_as_root() {
 }
 
 DOCKER=()
-# The host libvirt shares /run with Kolla's nova_libvirt and its virtlogd takes the VMs (ERROR, no
-# console.log): stop it without disable, so it comes back on boot.
+# O libvirt do host divide o /run com o nova_libvirt do Kolla e o virtlogd dele pega as VMs (ERROR,
+# sem console.log): parar sem disable, para ele voltar no boot.
 HOST_LIBVIRT_UNITS=(libvirtd.socket libvirtd virtlogd.socket virtlogd)
 
 host_libvirt_active() {
