@@ -131,3 +131,32 @@ cmd_test_ovs() {
   echo
   echo "OVS OK"
 }
+
+# Depois de um reboot sem stop o agente sobe antes da dummy1 (invalid local_ip) e trava; sem isto o
+# Ansible so falha 10 min depois, no Esperar SSH, com "No route to host".
+REDE_VMS_TENTATIVAS="${REDE_VMS_TENTATIVAS:-12}"
+rede_vms_ok() {
+  local i saude mortas n=0
+  init_docker
+  for ((i = 1; i <= REDE_VMS_TENTATIVAS; i++)); do
+    saude="$(timeout 10 "${DOCKER[@]}" inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' \
+      neutron_openvswitch_agent 2>/dev/null)" || saude=ausente
+    if mortas="$(timeout 10 "${DOCKER[@]}" exec openvswitch_vswitchd ovs-vsctl --bare --columns=name find port tag=4095 2>/dev/null)"; then
+      n="$(grep -c . <<<"${mortas}" || true)"
+    else
+      n=-1
+    fi
+    if [[ "${saude}" == healthy && "${n}" == 0 ]]; then
+      echo "Rede das VMs ok (agente OVS healthy, nenhuma porta na VLAN 4095)"
+      return 0
+    fi
+    [[ "${i}" -lt "${REDE_VMS_TENTATIVAS}" ]] && sleep 5
+  done
+  [[ "${saude}" != healthy ]] && echo "Rede das VMs quebrada: neutron_openvswitch_agent ${saude:-sem status}" >&2
+  if [[ "${n}" == -1 ]]; then
+    echo "Rede das VMs quebrada: openvswitch_vswitchd sem resposta" >&2
+  elif [[ "${n}" -gt 0 ]]; then
+    echo "Rede das VMs quebrada: ${n} portas do br-int na VLAN 4095 ($(tr '\n' ' ' <<<"${mortas}" | sed 's/ *$//'))" >&2
+  fi
+  return 1
+}

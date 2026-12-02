@@ -68,9 +68,17 @@ case "$1" in
     esac
     exit 0 ;;
   start) [[ "${FAKE_FAIL:-}" == start ]] && exit 7; [[ -n "${FAKE_SLOW_START:-}" ]] && /bin/sleep "${FAKE_SLOW_START}"; exit 0 ;;
+  inspect)
+    [[ "$*" == *neutron_openvswitch_agent* && "${FAKE_OVS_AGENT-healthy}" == ausente ]] && exit 1
+    [[ "$*" == *neutron_openvswitch_agent* ]] && echo "${FAKE_OVS_AGENT-healthy}"
+    exit 0 ;;
   exec)
     if [[ "$*" == "exec openvswitch_db ovs-vsctl list-ports br-ex" && -n "${FAKE_BR_EX_PORTS:-}" ]]; then
       printf "%s\n" ${FAKE_BR_EX_PORTS}
+    fi
+    if [[ "$*" == *"find port tag=4095"* ]]; then
+      [[ "${FAKE_VSWITCHD_DOWN:-0}" == 1 ]] && exit 1
+      [[ -n "${FAKE_DEAD_PORTS:-}" ]] && printf "%s\n" ${FAKE_DEAD_PORTS}
     fi
     exit 0 ;;
 esac
@@ -6148,6 +6156,70 @@ test_erros_doc_seguranca() {
     'SHA256 da imagem baixada nao confere' 'sem o chaveiro do Ubuntu' 'nao parece um venv (sem pyvenv.cfg)'; do
     grep -qF "${m}" "${d}" || fail "docs/erros.md sem: ${m}" || return 1
   done
+}
+
+# ---------------------------------------------------------------- lab-boot-ovs
+
+test_infra_rede_agente_unhealthy() {
+  install_sandbox
+  export FAKE_OVS_AGENT=unhealthy
+  run_lab up --from infra
+  [[ "${RC}" -ne 0 ]] || fail "infra passou com o agente unhealthy" || return 1
+  grep -qxF 'Rede das VMs quebrada: neutron_openvswitch_agent unhealthy' "${T}/err" || fail "sem o motivo" || return 1
+  ! grep -q '^ansible-playbook' "${T}/log" || fail "rodou o ansible" || return 1
+}
+
+test_infra_rede_portas_4095() {
+  install_sandbox
+  export FAKE_DEAD_PORTS="qg-fee89c9e-42 qr-85545067-d4"
+  run_lab up --from infra
+  [[ "${RC}" -ne 0 ]] || fail "infra passou com portas na 4095" || return 1
+  grep -qxF 'Rede das VMs quebrada: 2 portas do br-int na VLAN 4095 (qg-fee89c9e-42 qr-85545067-d4)' "${T}/err" || fail "sem o motivo" || return 1
+  [[ "$(grep -c 'find port tag=4095' "${T}/log")" -eq 12 ]] || fail "nao esperou as 12 tentativas" || return 1
+  ! grep -q '^ansible-playbook' "${T}/log" || fail "rodou o ansible" || return 1
+}
+
+test_infra_rede_dica() {
+  install_sandbox
+  export FAKE_OVS_AGENT=unhealthy
+  run_lab up --from infra
+  grep -qF 'docs/erros.md' "${T}/err" || fail "dica sem docs/erros.md" || return 1
+  grep -qE '^  docker restart neutron_openvswitch_agent +#' "${T}/err" || fail "sem o docker restart" || return 1
+  expect_cont './larcerto.sh up --from infra' || fail "continuar errado" || return 1
+}
+
+test_infra_rede_ok() {
+  install_sandbox
+  run_lab install-app --from infra
+  expect_rc 0 || return 1
+  grep -qxF 'Rede das VMs ok (agente OVS healthy, nenhuma porta na VLAN 4095)' "${T}/out" || fail "sem Rede das VMs ok" || return 1
+  grep -q '^ansible-playbook site.yml --limit dns,ca' "${T}/log" || fail "nao rodou o ansible" || return 1
+}
+
+test_infra_rede_sem_agente() {
+  install_sandbox
+  export FAKE_OVS_AGENT=ausente
+  run_lab up --from infra
+  [[ "${RC}" -ne 0 ]] || fail "infra passou sem o agente" || return 1
+  grep -qxF 'Rede das VMs quebrada: neutron_openvswitch_agent ausente' "${T}/err" || fail "sem o motivo" || return 1
+}
+
+test_infra_rede_vswitchd_down() {
+  install_sandbox
+  export FAKE_VSWITCHD_DOWN=1
+  run_lab up --from infra
+  [[ "${RC}" -ne 0 ]] || fail "infra passou sem o vswitchd" || return 1
+  grep -qxF 'Rede das VMs quebrada: openvswitch_vswitchd sem resposta' "${T}/err" || fail "sem o motivo" || return 1
+  ! grep -q '^ansible-playbook' "${T}/log" || fail "rodou o ansible" || return 1
+}
+
+test_erros_doc_agente_ovs() {
+  local d="${PROJECT_DIR}/docs/erros.md" m
+  for m in 'Rede das VMs quebrada' "invalid local_ip '10.99.0.1'" 'tag: 4095' \
+    'docker restart neutron_openvswitch_agent' 'AppArmor' 'dummy1'; do
+    grep -qF "${m}" "${d}" || fail "docs/erros.md sem: ${m}" || return 1
+  done
+  grep -qE '^\| .*Rede das VMs quebrada.*\| *`up`' "${d}" || fail "sem linha na tabela" || return 1
 }
 
 # ---------------------------------------------------------------- runner

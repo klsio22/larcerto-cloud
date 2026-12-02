@@ -247,6 +247,7 @@ step_terraform() {
 }
 
 step_infra() {
+  rede_vms_ok
   cd "${SCRIPT_DIR}/ansible" || return 1
   "${ANSIBLE_PLAYBOOK_BIN}" site.yml --limit dns,ca
 }
@@ -379,7 +380,8 @@ step_hint() {
     terraform) echo "D veja o erro do terraform acima; repetir o apply e seguro: ele so cria o que falta"
       echo "V ./larcerto.sh vms|VM em ERROR? mostra o status de cada uma"
       echo "A ./larcerto.sh start|so depois de um reboot (o libvirt do host faz as VMs nascerem em ERROR)" ;;
-    infra) echo "D veja o erro do ansible acima para as VMs dns e ca; o playbook pode ser rodado de novo" ;;
+    infra) echo "D veja o erro do ansible acima para as VMs dns e ca; o playbook pode ser rodado de novo; com Rede das VMs quebrada ou No route to host, ver docs/erros.md"
+      echo "A docker restart neutron_openvswitch_agent|agente OVS travado (Rede das VMs quebrada); espere ~1 min" ;;
     app) echo "D veja o erro do ansible acima para as VMs db e web; o playbook pode ser rodado de novo" ;;
     dns-host) echo "D o dns-host precisa do ip da VM dns no inventario (ansible/inventory/hosts.ini)" ;;
     checks) echo "D uma checagem da nuvem falhou (a saida do cloud-checks.sh mostra qual); a nuvem subiu mas nao esta provada" ;;
