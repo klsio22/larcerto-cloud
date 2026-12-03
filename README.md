@@ -459,6 +459,7 @@ Erros vistos ao subir o lab, com a mensagem exata, a causa e a saída: [`docs/er
 | Horizon já abre no browser | Ignora o 409; usa o login |
 | Navegador não confia no HTTPS da LarCerto (Firefox: *Warning: Security Risk* / HSTS em `larcerto.com.br`), ou o certificado venceu / o `web` serve outro | `./larcerto.sh cert` (ver); `./larcerto.sh cert trust` (confiar na CA); `./larcerto.sh cert renew` (emitir de novo) |
 | Horizon só em HTTP; quero `https://cloud.larcerto.com.br` | `./larcerto.sh cert cloud` e, uma vez, `./larcerto.sh deploy` ([guia](docs/nuvem-larcerto.md#https-do-horizon-httpscloudlarcertocombr)) |
+| `Rede das VMs quebrada` na etapa `infra` (ou `No route to host` no `Esperar SSH`) depois de um reboot | agente OVS travado: `docker restart neutron_openvswitch_agent` → `./larcerto.sh up --from infra` ([docs/erros.md](docs/erros.md#depois-de-um-reboot-agente-ovs-travado-no-route-to-host)) |
 | VMs sem IP, Ansible com `No route to host` no `Esperar SSH` | AppArmor do `dnsmasq`: correção e rollback em [docs/kolla-ansible-quickstart.md](docs/kolla-ansible-quickstart.md#vms-sem-ip-apparmor-bloqueando-o-dnsmasq-do-neutron) |
 
 Ajuda: `./larcerto.sh help`

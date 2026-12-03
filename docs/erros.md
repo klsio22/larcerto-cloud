@@ -48,6 +48,7 @@ Comandos com `sudo` ficam com você: o `larcerto.sh` nunca instala pacotes do si
 | `409 ... Port ... is still in use` | `terraform` | [apagar as VMs órfãs](#terraform-vms-fora-do-estado-409-port--still-in-use) e `./larcerto.sh up --from terraform` |
 | a tela volta para o login no meio do `up` | VMs ligando | [liberar memória](#falta-de-memória-a-sessão-cai-para-a-tela-de-login), apagar as VMs órfãs e `./larcerto.sh up --from terraform` |
 | `stop` demora, `docker ps` ainda mostra containers | `stop` | esperar (até uns 5 min); ver [`stop` demorado](#stop-demorado-containers-unhealthy) |
+| `Rede das VMs quebrada: ...` (ou `No route to host` no `Esperar SSH`) depois de um reboot | `up` (`infra`) | `docker restart neutron_openvswitch_agent` e `./larcerto.sh up --from infra`; ver [agente OVS travado](#depois-de-um-reboot-agente-ovs-travado-no-route-to-host) |
 | `Falta: ...` e `rode ./larcerto.sh install` | `up` (`ready`) | `./larcerto.sh install` e depois `./larcerto.sh up` |
 
 Nada resolveu? Recomece do zero sem baixar as imagens de novo:
@@ -64,6 +65,7 @@ Nada resolveu? Recomece do zero sem baixar as imagens de novo:
 | `Timeout when waiting for 10.99.0.1:3306 to stop` | `prechecks` | sim (`clean-kolla`) | [Processos órfãos](#processos-órfãos-segurando-portas) |
 | `Checking that host libvirt is not running` com `"path": "/var/run/libvirt/libvirt-sock"` | `prechecks` | sim (`clean-kolla`) | [Sockets órfãos do libvirt](#prechecks-sockets-órfãos-do-libvirt) |
 | `Could not access KVM kernel module: Permission denied` (VMs em `ERROR`, `Exceeded maximum number of retries`) | `up` (`terraform`) | sim (versão nova: o `start` dá o `/dev/kvm` ao qemu do Kolla) | [`/dev/kvm` sem o grupo do Kolla](#terraform-devkvm-sem-o-grupo-do-kolla) |
+| `Rede das VMs quebrada: neutron_openvswitch_agent unhealthy` / `... portas do br-int na VLAN 4095` | `up` (`infra`) | não (`docker restart neutron_openvswitch_agent`) | [Agente OVS travado](#depois-de-um-reboot-agente-ovs-travado-no-route-to-host) |
 | `got 409 ... Port ... is still in use` | `up` (`terraform`) | não (apagar as VMs órfãs) | [VMs fora do estado do Terraform](#terraform-vms-fora-do-estado-409-port--still-in-use) |
 | a sessão gráfica cai para a tela de login no meio do `up` (o kernel mostra `Out of memory: Killed process`) | `up` (`terraform`, VMs ligando) | não (liberar memória) | [Falta de memória](#falta-de-memória-a-sessão-cai-para-a-tela-de-login) |
 | `Checking that host libvirt is not running` | `prechecks` | não: apagar os sockets | [Sockets do libvirt](#sockets-velhos-do-libvirt) |
@@ -218,6 +220,39 @@ E, se você rodar o `install` em seguida, o `prechecks` para em `Checking that h
   - Não rode o `install` desde o começo com a nuvem no ar: o `prechecks` foi feito para antes do `deploy` e
     tropeça nos serviços que já estão rodando (porta `8000` do Heat, sockets do libvirt).
 - **Se o `nova_libvirt` continuar `Exited`:** `docker start nova_libvirt`.
+
+## Depois de um reboot: agente OVS travado (`No route to host`)
+
+```
+Rede das VMs quebrada: neutron_openvswitch_agent unhealthy
+Rede das VMs quebrada: 3 portas do br-int na VLAN 4095 (qg-... qr-... tap...)
+FALHOU na etapa 7/13 (infra), codigo 1
+```
+
+Antes da checagem da etapa `infra`, o mesmo caso aparecia só 10 min depois, no Ansible:
+`TASK [common : Esperar SSH (VM recem-criada)]` com `ssh: connect to host 172.24.4.x port 22: No route to host`.
+
+- **Causa:** a mesma do `nova_libvirt` acima. O systemd sobe os containers do Kolla no boot, antes do
+  `./larcerto.sh start` recriar a `dummy1`. O `neutron_openvswitch_agent` não acha o IP do túnel e registra
+  `Tunneling can't be enabled with invalid local_ip '10.99.0.1'`
+  (`docker exec neutron_openvswitch_agent grep local_ip /var/log/kolla/neutron/neutron-openvswitch-agent.log`).
+  Ele fica `unhealthy` e não liga as portas: o roteador, o DHCP e as VMs ficam com `tag: 4095` (VLAN morta)
+  no `br-int`, e o host não alcança os floating IPs. O `start` cria a `dummy1` depois, mas não reinicia um
+  container que já está "Up".
+- **Conferir:** `docker ps | grep openvswitch_agent` mostra `(unhealthy)`;
+  `docker exec openvswitch_vswitchd ovs-vsctl --bare --columns=name find port tag=4095` lista portas.
+- **O que fazer:**
+
+  ```bash
+  docker restart neutron_openvswitch_agent   # le o IP da dummy1 de novo; ~1 min para religar as portas
+  ./larcerto.sh up --from infra
+  ```
+
+  `./larcerto.sh stop` seguido do `./larcerto.sh up` também resolve (sobe tudo com a `dummy1` já criada).
+  Para não cair nisso, rode `./larcerto.sh stop` antes de desligar o notebook.
+- **Não é o caso do AppArmor:** lá as VMs ficam sem IP (console com só `fe80::` e `DataSourceNone`) e o
+  `neutron_dhcp_agent` repete `Failed to start DHCP process`, mas o agente OVS está `healthy` e não há
+  portas na 4095 ([quickstart](kolla-ansible-quickstart.md#vms-sem-ip-apparmor-bloqueando-o-dnsmasq-do-neutron)).
 
 ## VIP não sobe: multicast da dummy1
 
