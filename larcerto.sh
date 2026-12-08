@@ -79,7 +79,7 @@ Comandos:
                  sockets orfaos do libvirt em /run/libvirt (volumes ficam; depois: ./larcerto.sh install --from prechecks)
   deploy | bootstrap-servers | prechecks | post-deploy | stop-kolla
                  Comandos Kolla (scripts/kolla/kolla.sh); bootstrap e o nome antigo do bootstrap-servers:
-                 (deploy / post-deploy: depois corre fix-wired e ext-net automaticamente)
+                 (deploy / post-deploy: depois roda fix-wired e ext-net automaticamente)
 
 Exemplos:
   chmod +x larcerto.sh

@@ -100,7 +100,7 @@ Imprime help CLI (`help` / `-h` / `--help`).
 
 ### `cmd_kolla`
 
-Chama `kolla_run <ação>` de [`scripts/kolla/kolla.sh`](../scripts/kolla/kolla.sh). Se o Kolla falhar, o `larcerto.sh` sai com o mesmo código. Se a ação for `deploy` ou `post-deploy` e o Kolla terminar com sucesso, corre `cmd_fix_wired` automaticamente (NIC de gestão fora do `br-ex`); se o `fix-wired` falhar, imprime `AVISO` no stderr e sai com 0, porque o deploy deu certo.
+Chama `kolla_run <ação>` de [`scripts/kolla/kolla.sh`](../scripts/kolla/kolla.sh). Se o Kolla falhar, o `larcerto.sh` sai com o mesmo código. Se a ação for `deploy` ou `post-deploy` e o Kolla terminar com sucesso, roda `cmd_fix_wired` automaticamente (NIC de gestão fora do `br-ex`); se o `fix-wired` falhar, imprime `AVISO` no stderr e sai com 0, porque o deploy deu certo.
 
 ---
 
@@ -166,10 +166,10 @@ Usar antes do 1.º deploy ou após conflito com OVS do host.
 1. Valida que `network_interface` ≠ `neutron_external_interface`
 2. Se `openvswitch_db` estiver Up e a NIC de gestão estiver em `br-ex`: `ovs-vsctl del-port br-ex <nic>`
 3. `network_interface` virtual (padrão `dummy1`): imprime `pulado: network_interface virtual (<if>)` e sai 0, sem `nmcli`
-4. Placa física: ativa a ligação NetworkManager (`nmcli connection up` ou `nmcli device connect`)
+4. Placa física: ativa a conexão do NetworkManager (`nmcli connection up` ou `nmcli device connect`)
 5. Falha (exit 1) se a NIC física ficar sem IPv4, se as duas interfaces forem iguais ou se não houver `nmcli`
 
-Também corre automaticamente no fim de `deploy` / `up` / `post-deploy` / `start`.
+Também roda automaticamente no fim de `deploy` / `up` / `post-deploy` / `start`.
 
 #### `cmd_test_ovs` (`test-ovs`)
 

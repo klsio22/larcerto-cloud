@@ -23,7 +23,7 @@ Referências:
 ./larcerto.sh deploy
 ```
 
-No browser: hard refresh → menu utilizador → **Temas** → **Lux**.
+No browser: hard refresh → menu do usuário → **Temas** → **Lux**.
 
 ## Rollback
 

@@ -14,7 +14,7 @@ cmd_fix_horizon() {
   docker_cmd rm -f horizon 2>/dev/null || true
   docker_cmd ps -a --filter name=horizon --format 'table {{.Names}}\t{{.Status}}' || true
   echo "Pronto. Recria com: ./larcerto.sh deploy"
-  echo "(Se Horizon já abria no browser e estava healthy, podes ignorar e só usar o login.)"
+  echo "(Se Horizon já abria no browser e estava healthy, pode ignorar e só usar o login.)"
 }
 
 cmd_prep() {
@@ -165,7 +165,7 @@ cmd_start() {
   kolla_ids="$("${DOCKER[@]}" ps -aq --filter label=kolla_version 2>/dev/null || true)"
   if [[ -z "${kolla_ids}" ]]; then
     echo "Nenhum container Kolla encontrado (larcerto.sh stop --remove ou ainda sem deploy)." >&2
-    echo "Corre: ./larcerto.sh deploy" >&2
+    echo "Rode: ./larcerto.sh deploy" >&2
     exit 1
   fi
 

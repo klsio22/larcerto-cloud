@@ -45,7 +45,7 @@ warn_or_fail_mgmt_on_br_ex() {
   printf '%s\n' "${ports}" | sed 's/^/    /'
   if grep -qx "${nif}" <<<"$(printf '%s\n' "${ports}")"; then
     echo "    AVISO: ${nif} (network_interface) esta em br-ex — cabo sem IPv4"
-    echo "    Corre: ./larcerto.sh fix-wired"
+    echo "    Rode: ./larcerto.sh fix-wired"
     if [[ "${mode}" == "fail" ]]; then
       return 1
     fi

@@ -8,7 +8,7 @@ Os arquivos `*-openrc.sh` e `clouds.yaml` são **gerados pelo Kolla** no `post-d
 ./larcerto.sh post-deploy
 ```
 
-**Contêm senhas.** Não partilhar; preferir não commitar em repositórios públicos.
+**Contêm senhas.** Não compartilhar; preferir não commitar em repositórios públicos.
 
 ## OpenRC (`source`)
 

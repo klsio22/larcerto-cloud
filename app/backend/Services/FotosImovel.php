@@ -147,7 +147,7 @@ final class FotosImovel
     }
 
     // $pedida vem do radio "capa": "h:<nome>" (foto existente) ou "n:<i>" (i-esima foto nova).
-    // Se faltar, fica a capa atual e, depois, a primeira foto.
+    // Se faltar, mantém a capa atual e, depois, a primeira foto.
     public static function capa(array $todas, array $novas, mixed $pedida, ?string $atual): ?string
     {
         $pedida = is_string($pedida) ? $pedida : '';

@@ -34,4 +34,4 @@ flowchart LR
 3. O Kolla lê **`kolla-config/`** (`globals.yml`, `passwords.yml`).
 4. Após **`post-deploy`**, o Ansible gera `*-openrc.sh` e `clouds.yaml` para a CLI OpenStack.
 
-**Sem senhas nestes docs.** Valores reais estão em `passwords.yml` / openrc / `clouds.yaml` — não partilhar.
+**Sem senhas nestes docs.** Valores reais estão em `passwords.yml` / openrc / `clouds.yaml` — não compartilhar.

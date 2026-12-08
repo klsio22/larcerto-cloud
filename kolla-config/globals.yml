@@ -648,7 +648,7 @@ enable_neutron_port_forwarding: "yes"
 # Horizon - Dashboard Options
 #############################
 #horizon_backend_database: false
-# Tema custom (cores/layout estilo Lux). Ficheiros em config/horizon/themes/lux/
+# Tema custom (cores/layout estilo Lux). Arquivos em config/horizon/themes/lux/
 horizon_custom_themes:
   - name: lux
     label: Lux

@@ -450,7 +450,7 @@ Erros vistos ao subir o lab, com a mensagem exata, a causa e a saída: [`docs/er
 |---------|---------|
 | `openvswitch_db` / `pidfile check failed` | `./larcerto.sh fix-ovs` → `./larcerto.sh deploy` |
 | Confirmar OVS sem redeploy longo | `./larcerto.sh test-ovs` |
-| Cabo sem IP / “getting IP configuration” | Só acontece com `network_interface` numa placa física (fora do padrão); já corre no fim de `deploy`/`up`/`post-deploy`; se voltar: `./larcerto.sh fix-wired` |
+| Cabo sem IP / “getting IP configuration” | Só acontece com `network_interface` numa placa física (fora do padrão); já roda no fim de `deploy`/`up`/`post-deploy`; se voltar: `./larcerto.sh fix-wired` |
 | `snapshot ... does not exist`, `container ... not found` ou o prechecks `Timeout when waiting for 10.99.0.1:3306 to stop` | Kolla quebrado (containers sem imagem ou processos órfãos segurando portas): `./larcerto.sh install --from clean-kolla` (ou `./larcerto.sh clean-kolla` e depois `install --from prechecks`). Volumes ficam |
 | `Erro: o hostname ... resolve para '127.0.1.1'` (ou o precheck do rabbitmq `Hostname has to resolve uniquely to the IP address of api_interface`) | O `bootstrap-servers` ainda não rodou nesta máquina: `./larcerto.sh install` roda sozinho (ou `./larcerto.sh bootstrap-servers`; troca a linha `127.0.1.1` do hostname pelo IP da `dummy1` no `/etc/hosts`) → `./larcerto.sh install --from prechecks` |
 | Deploy para esperando o VIP; `docker logs keepalived` mostra `interface dummy1 does not support multicast` | `./larcerto.sh dummy0` (liga o multicast da `dummy1` e reinicia o keepalived) → `./larcerto.sh up --from deploy` |
