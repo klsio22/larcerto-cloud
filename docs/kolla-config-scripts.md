@@ -2,7 +2,7 @@
 
 Pasta: [`../kolla-config/`](../kolla-config/).
 
-Os ficheiros `*-openrc.sh` e `clouds.yaml` são **gerados pelo Kolla** no `post-deploy` (marcados `# Ansible managed`). Não editar à mão — regenerar com:
+Os arquivos `*-openrc.sh` e `clouds.yaml` são **gerados pelo Kolla** no `post-deploy` (marcados `# Ansible managed`). Não editar à mão — regenerar com:
 
 ```bash
 ./larcerto.sh post-deploy
@@ -14,7 +14,7 @@ Os ficheiros `*-openrc.sh` e `clouds.yaml` são **gerados pelo Kolla** no `post-
 
 Cada script limpa variáveis `OS_*` antigas e exporta as novas para a CLI OpenStack (`openstack`, `nova`, etc.).
 
-| Ficheiro | Scope | Interface | Uso típico |
+| Arquivo | Scope | Interface | Uso típico |
 |----------|-------|-----------|------------|
 | `admin-openrc.sh` | Project `admin` | internal (`OS_INTERFACE` / `OS_ENDPOINT_TYPE`) | Admin no projeto; API interna |
 | `admin-openrc-system.sh` | System (`OS_SYSTEM_SCOPE=all`) | internal | Operações de sistema (admin de plataforma) |
@@ -36,7 +36,7 @@ openstack token issue
 
 ## `clouds.yaml`
 
-Ficheiro: `../kolla-config/clouds.yaml`.
+Arquivo: `../kolla-config/clouds.yaml`.
 
 Define clouds nomeadas para a CLI moderna (`OS_CLOUD`):
 
@@ -53,7 +53,7 @@ export OS_CLOUD=kolla-admin
 openstack server list
 ```
 
-A CLI procura `clouds.yaml` em `~/.config/openstack/` ou via `OS_CLIENT_CONFIG_FILE`. Para usar o ficheiro do projeto:
+A CLI procura `clouds.yaml` em `~/.config/openstack/` ou via `OS_CLIENT_CONFIG_FILE`. Para usar o arquivo do projeto:
 
 ```bash
 export OS_CLIENT_CONFIG_FILE="$(pwd)/kolla-config/clouds.yaml"
@@ -62,7 +62,7 @@ export OS_CLOUD=kolla-admin
 
 ## Config (não são scripts)
 
-| Ficheiro | Papel |
+| Arquivo | Papel |
 |----------|-------|
 | [`globals.yml`](../kolla-config/globals.yml) | Distro, interfaces, VIP, enable/disable de serviços |
 | `passwords.yml` | Senhas dos serviços (incl. Horizon / Keystone admin) |

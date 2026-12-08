@@ -85,7 +85,7 @@ Senhas, CLI do OpenStack (admin e `devops1`), estado do lab e SSH nas VMs:
 
 Não inventar passos além das aulas e do enunciado. Se faltar transcrição, avisar.
 
-## Estrutura e para que serve cada ficheiro
+## Estrutura e para que serve cada pasta
 
 ```
 larcerto-cloud/
@@ -116,8 +116,8 @@ larcerto-cloud/
     public-openrc-system.sh  # gerado no post-deploy
 ```
 
-| Ficheiro | Para que serve |
-|----------|----------------|
+| Arquivo | Para que serve |
+|---------|----------------|
 | [`README.md`](README.md) | Guia do lab: como subir a nuvem, rede AIO, troubleshooting |
 | [`docs/`](docs/README.md) | Documentação dos scripts: funções de `larcerto.sh` e dos módulos de `scripts/`, openrc/`clouds.yaml` |
 | [`larcerto.sh`](larcerto.sh) | Entrypoint único (lista completa: `./larcerto.sh help`): `venv`, `install`, `up`, `prep`, `bootstrap-servers`/`prechecks`/`deploy`/`post-deploy`, `clean-kolla`, `status`, `stop`, `start`, `ext-net`, `dns-host`, `install-app`, `start-app`, `recreate-app`, `clear-all`, `vms`, `cert`, `dummy0`, `fix-ovs`, `fix-wired`, `fix-horizon`, `test-ovs` |
@@ -252,7 +252,7 @@ Na raiz do repo (`larcerto-cloud`).
 chmod +x larcerto.sh
 ```
 
-`chmod` só evita “Permission denied” ao executar o ficheiro. Pedidos de **senha** vinham do **sudo**. O `larcerto.sh` tenta root via **Docker** (grupo `docker`) quando não há sudo NOPASSWD — bootstrap-servers/deploy/post-deploy não devem pedir senha se o Docker funcionar.
+`chmod` só evita “Permission denied” ao executar o arquivo. Pedidos de **senha** vinham do **sudo**. O `larcerto.sh` tenta root via **Docker** (grupo `docker`) quando não há sudo NOPASSWD — bootstrap-servers/deploy/post-deploy não devem pedir senha se o Docker funcionar.
 
 ### 1) Venv
 

@@ -4,7 +4,7 @@ Referência dos scripts shell do lab OpenStack AIO. O guia operacional (como sub
 
 ## Índice
 
-| Script / ficheiro | Papel | Doc |
+| Script / arquivo | Papel | Doc |
 |-------------------|-------|-----|
 | [`../larcerto.sh`](../larcerto.sh) | Entrypoint único: instala (`install`) e sobe tudo (`up`), Kolla, app na nuvem, certificados, VMs, fixes, `clear-all` (`./larcerto.sh help`) | [`larcerto.sh.md`](larcerto.sh.md) |
 | [`../scripts/`](../scripts/) | Módulos carregados pelo `larcerto.sh` (`common.sh`, `lab/`, `kolla/`) | [`larcerto.sh.md`](larcerto.sh.md) |

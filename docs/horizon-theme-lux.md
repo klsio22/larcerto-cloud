@@ -7,7 +7,7 @@ Referências:
 - [Horizon Themes](https://docs.openstack.org/horizon/latest/configuration/themes.html)
 - Kolla: `horizon_custom_themes` + `{{ node_custom_config }}/horizon/themes/<name>/`
 
-## Ficheiros
+## Arquivos
 
 | Path | Papel |
 |------|-------|
@@ -28,6 +28,6 @@ No browser: hard refresh → menu utilizador → **Temas** → **Lux**.
 ## Rollback
 
 1. Remover `horizon_custom_themes` de `globals.yml`
-2. Remover `DEFAULT_THEME` (ou o ficheiro `_9999-custom-settings.py`)
+2. Remover `DEFAULT_THEME` (ou o arquivo `_9999-custom-settings.py`)
 3. Remover a pasta `config/horizon/themes/lux/`
 4. `./larcerto.sh deploy`
