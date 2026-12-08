@@ -176,6 +176,8 @@ cmd_start() {
   mapfile -t kolla_services < <(list_kolla_unit_files)
   if [[ "${#kolla_services[@]}" -gt 0 ]]; then
     step "Habilitar e iniciar servicos kolla-*"
+    # Uma unidade que falhou muitas vezes (haproxy sem VIP) recusa o start ate o reset-failed.
+    run_as_root systemctl reset-failed "${kolla_services[@]}" 2>/dev/null || true
     run_as_root systemctl enable --now "${kolla_services[@]}" 2>/dev/null || true
   else
     step "Nenhuma unidade kolla-* — a subir containers via Docker"

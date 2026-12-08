@@ -115,6 +115,10 @@ exit 0'
   fake resolvectl 'echo "resolvectl $*" >>"$FAKE_LOG"'
   fake systemctl '
 echo "systemctl $*" >>"$FAKE_LOG"
+if [[ "$1" == "list-unit-files" ]]; then
+  for u in ${FAKE_KOLLA_UNITS:-}; do echo "$u enabled enabled"; done
+  exit 0
+fi
 # libvirt do host: ativo com FAKE_LIBVIRT_ACTIVE=1 ate um stop (que nao pega com FAKE_LIBVIRT_STUCK=1)
 if [[ "$1" == "stop" && "$*" == *virt* && "${FAKE_LIBVIRT_STUCK:-0}" != 1 ]]; then
   touch "'"${T}"'/libvirt_stopped"
@@ -215,6 +219,8 @@ EOF
   export SYS_CLASS_NET="${T}/sys"
   echo 1 >"${T}/ip_forward"
   export IP_FORWARD_FILE="${T}/ip_forward"
+  echo 1 >"${T}/ip_nonlocal_bind"
+  export IP_NONLOCAL_BIND_FILE="${T}/ip_nonlocal_bind"
 }
 
 write_globals() {
@@ -803,6 +809,29 @@ test_isolado_host_net_multicast() {
   expect_rc 0 || return 1
   grep -qx 'docker restart keepalived' "${T}/log" || fail "nao reiniciou o keepalived" || return 1
   grep -q '^keepalived reiniciado (dummy1 agora com multicast)' "${T}/out" || fail "sem a linha do restart"
+}
+
+# Sem ip_nonlocal_bind o haproxy nao abre o VIP e o keepalived nunca o poe (cada um espera o outro)
+test_isolado_host_net_nonlocal_bind() {
+  isolado_globals
+  run_lab dummy0
+  expect_rc 0 || return 1
+  ! grep -q 'ip_nonlocal_bind' "${T}/log" || fail "chamou sysctl com ip_nonlocal_bind=1" || return 1
+  echo 0 >"${IP_NONLOCAL_BIND_FILE}"
+  run_lab dummy0
+  expect_rc 0 || return 1
+  grep -qx 'sysctl -w net.ipv4.ip_nonlocal_bind=1' "${T}/log" || fail "nao ligou ip_nonlocal_bind"
+}
+
+# start: unidade kolla-* em "start-limit-hit" precisa de reset-failed antes do enable --now
+test_start_reset_failed_before_enable() {
+  export FAKE_CONTAINER_IDS="k1" FAKE_KOLLA_UNITS="kolla-haproxy-container.service"
+  run_lab start
+  local n_reset n_enable
+  n_reset="$(grep -n '^systemctl reset-failed kolla-' "${T}/log" | head -1 | cut -d: -f1)"
+  n_enable="$(grep -n '^systemctl enable --now kolla-' "${T}/log" | head -1 | cut -d: -f1)"
+  [[ -n "${n_reset}" ]] || fail "start nao rodou reset-failed nas kolla-*" || return 1
+  [[ -n "${n_enable}" && "${n_reset}" -lt "${n_enable}" ]] || fail "reset-failed depois do enable --now"
 }
 
 # /etc/hosts do Ubuntu sem o bootstrap: hostname em 127.0.1.1 (precheck do rabbitmq falharia)

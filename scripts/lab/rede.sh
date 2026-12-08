@@ -29,8 +29,16 @@ uplink_iface() {
   { ip route get 1.1.1.1 2>/dev/null || true; } | awk '{ for (i = 1; i < NF; i++) if ($i == "dev") { print $(i + 1); exit } }'
 }
 
+IP_NONLOCAL_BIND_FILE="${IP_NONLOCAL_BIND_FILE:-/proc/sys/net/ipv4/ip_nonlocal_bind}"
+
 host_net_up() {
   local nif cidr
+  # O haproxy so sobe se abrir o VIP, e o keepalived so poe o VIP com o haproxy vivo; o Kolla grava
+  # isto no /etc/sysctl.conf, que nem toda distro le no boot.
+  if [[ "$(cat "${IP_NONLOCAL_BIND_FILE}" 2>/dev/null)" != "1" ]]; then
+    run_as_root sysctl -w net.ipv4.ip_nonlocal_bind=1 >/dev/null
+    echo "net.ipv4.ip_nonlocal_bind=1 (o haproxy abre o VIP antes do keepalived)."
+  fi
   nif="$(network_iface)"
   [[ "${nif}" == dummy* ]] || return 0
   cidr="$(host_net_cidr)"

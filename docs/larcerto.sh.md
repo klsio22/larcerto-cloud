@@ -78,7 +78,7 @@ Leem `globals.yml` via `read_globals`:
 - `is_virtual_iface` — interface sem placa por trás (sem `/sys/class/net/<if>/device`; `SYS_CLASS_NET` troca a pasta nos testes).
 - `host_net_cidr` — IP do host na rede do VIP: `<3 primeiros octetos do VIP>.1/24` (`10.99.0.1/24`).
 - `kolla_check_hostname` (`scripts/kolla/kolla.sh`) — antes do `prechecks` e do `deploy`, só leitura: o hostname (nome curto) tem de resolver (`getent ahostsv4`) só para o primeiro IPv4 do `network_interface`, como exige o precheck do rabbitmq. Senão: `Erro: o hostname ... resolve para ...` + `Rode ./larcerto.sh bootstrap-servers` e sai 1, sem chamar o kolla-ansible. Sem IP na interface, não checa.
-- `host_net_up` — com `network_interface` `dummy*`: cria a interface, põe `host_net_cidr` (sem duplicar), liga o `multicast` (o VRRP do keepalived precisa; sem ele o keepalived desliga o VIP, e se o keepalived já estiver no ar é reiniciado) e sobe; placa física: nada. Chamado pelo `dummy0`, `prep` e `start`, e antes do kolla-ansible no `bootstrap-servers`, `prechecks` e `deploy` (máquina nova sem `prep`).
+- `host_net_up` — sempre: se `IP_NONLOCAL_BIND_FILE` (padrão `/proc/sys/net/ipv4/ip_nonlocal_bind`) não é `1`, roda `sysctl -w net.ipv4.ip_nonlocal_bind=1` como root (sem ele o haproxy não abre o VIP e o keepalived não põe o VIP sem o haproxy; o Kolla grava isso no `/etc/sysctl.conf`, que nem toda distro lê no boot; não persiste). Com `network_interface` `dummy*`: cria a interface, põe `host_net_cidr` (sem duplicar), liga o `multicast` (o VRRP do keepalived precisa; sem ele o keepalived desliga o VIP, e se o keepalived já estiver no ar é reiniciado) e sobe; placa física: nada. Chamado pelo `dummy0`, `prep` e `start`, e antes do kolla-ansible no `bootstrap-servers`, `prechecks` e `deploy` (máquina nova sem `prep`).
 - `uplink_iface` — placa da rota padrão (`ip route get 1.1.1.1`): saída do NAT das VMs.
 - `external_iface` — `neutron_external_interface` (default `dummy0`).
 - `vip_address` — `kolla_internal_vip_address` (default `10.99.0.250`).
@@ -233,8 +233,8 @@ Equivalente automatizado do que o professor refaz à mão no DevStack após rebo
 Sobe um lab **já deployado**, sem `kolla-ansible deploy`:
 
 1. Falha se não houver containers com label `kolla_version` (ex.: após `stop --remove`)
-2. Recria/ativa `dummy0` (some no reboot)
-3. `systemctl enable --now` nas unidades `kolla-*`
+2. Recria/ativa `dummy0` e `dummy1` (somem no reboot) e liga `net.ipv4.ip_nonlocal_bind` (`host_net_up`)
+3. `systemctl reset-failed` e depois `systemctl enable --now` nas unidades `kolla-*` (o `reset-failed` libera uma unidade que o systemd largou com `Start request repeated too quickly`)
 4. `stop_host_libvirt` (root): para o libvirt do host, que volta a cada boot; se o `nova_libvirt` já estava Up, reinicia `nova_libvirt` e depois `nova_compute`
 5. `docker start` nos containers Kolla ainda parados
 6. `cmd_ext_net` (falha vira AVISO)

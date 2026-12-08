@@ -75,6 +75,7 @@ Nada resolveu? Recomece do zero sem baixar as imagens de novo:
 | `Unable to bind to port: Cannot assign requested address` (`nova_libvirt` `Exited (6)`) | depois de reboot | não: `./larcerto.sh start` | [Reboot](#depois-de-um-reboot-nova_libvirt-parado) |
 | `Nao encontrei uma instalacao anterior` | `start-app` | não: terminar o `up` | [Reboot](#depois-de-um-reboot-nova_libvirt-parado) |
 | `interface dummy1 does not support multicast` | `deploy` | não: `./larcerto.sh dummy0` | [Multicast da dummy1](#vip-não-sobe-multicast-da-dummy1) |
+| `cannot bind socket (Cannot assign requested address) for [10.99.0.250:...]` (`haproxy` `Exited (1)`) | `start` (depois de reboot) | sim (versão nova do `start`) | [haproxy sem `ip_nonlocal_bind`](#vip-não-sobe-haproxy-sem-ip_nonlocal_bind) |
 | `Falta: certutil` | `cert trust` | não: `sudo apt install libnss3-tools` | [Certificado no navegador](#certificado-no-navegador) |
 | `Falta: .../ca.crt: a CA nasce na etapa nuvem` | `cert trust` | sim, ao terminar | [Certificado no navegador](#certificado-no-navegador) |
 | Firefox confia, Brave/Chrome mostra "Não seguro" | `cert trust` | sim (versão nova: cria o `~/.pki/nssdb`) | [Certificado no navegador](#certificado-no-navegador) |
@@ -263,6 +264,28 @@ docker logs keepalived: interface dummy1 does not support multicast
 - **Causa:** a `dummy1` nasce sem a flag `MULTICAST`, e o keepalived anuncia o VIP por VRRP multicast.
 - **O que fazer:** `./larcerto.sh dummy0` (liga o multicast e reinicia o keepalived) e depois
   `./larcerto.sh up --from deploy`.
+
+## VIP não sobe: haproxy sem `ip_nonlocal_bind`
+
+```
+./larcerto.sh start: AVISO: a API em 10.99.0.250:5000 nao respondeu em 90s
+docker ps -a: haproxy   Exited (1)
+docker logs haproxy: cannot bind socket (Cannot assign requested address) for [10.99.0.250:5000]
+docker logs keepalived: VRRP_Script(check_alive) failed (exited with status 1)
+```
+
+- **Causa:** um espera o outro. O haproxy precisa abrir as portas no VIP, e o keepalived só põe o VIP
+  na `dummy1` com o haproxy vivo. Quem quebra o ciclo é o `net.ipv4.ip_nonlocal_bind=1`, que deixa o
+  haproxy abrir um IP que a máquina ainda não tem. O Kolla grava esse valor no `/etc/sysctl.conf`, mas
+  algumas distros não leem esse arquivo no boot, e o valor volta a 0 a cada reboot.
+- **O que fazer:** `./larcerto.sh start` (versão nova: liga o `ip_nonlocal_bind` e roda `systemctl reset-failed`
+  nas `kolla-*` antes de subir). À mão:
+
+  ```bash
+  sudo sysctl -w net.ipv4.ip_nonlocal_bind=1
+  sudo systemctl reset-failed kolla-haproxy-container
+  sudo systemctl start kolla-haproxy-container
+  ```
 
 ## Certificado no navegador
 
