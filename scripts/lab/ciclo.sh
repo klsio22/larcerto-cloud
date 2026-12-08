@@ -216,5 +216,7 @@ cmd_start() {
   cmd_fix_wired
 
   echo
-  wait_vip
+  wait_vip || return 1
+  echo "Painel: http://$(vip_address)"
+  echo "O start nao liga as VMs: para o site, rode ./larcerto.sh start-app"
 }

@@ -3353,6 +3353,9 @@ test_start_app_order_no_rebuild() {
   [[ "${got}" == "==> [1/5] prereqs ==> [2/5] start ==> [3/5] vms ==> [4/5] dns-host ==> [5/5] checks " ]] \
     || fail "ordem do start-app: ${got}" || return 1
   ! grep -q '^project$\|^terraform \|^ansible-playbook ' "${T}/log" || fail "start-app recriou a nuvem" || return 1
+  grep -qx 'Pronto. Abra https://larcerto.com.br' "${T}/out" || fail "start-app sem o endereco do site" || return 1
+  grep -qx 'Painel: http://192.168.1.250' "${T}/out" || fail "start-app sem o endereco do painel" || return 1
+  grep -qx 'Painel com HTTPS: https://cloud.larcerto.com.br (depois de ./larcerto.sh cert trust)' "${T}/out" || fail "start-app sem o painel por nome"
 }
 
 test_start_app_needs_previous_install() {
@@ -4181,9 +4184,10 @@ test_recreate_success_output() {
   run_lab recreate-app --yes
   expect_rc 0 || return 1
   local fim
-  fim="$(tail -3 "${T}/out")"
+  fim="$(tail -5 "${T}/out")"
   grep -qE '^Recriado em 0min0[01]s$' <<<"${fim}" || fail "linha do tempo ausente ou contando o start: ${fim}" || return 1
-  [[ "$(sed -n '2p' <<<"${fim}")" == "Pronto. Abra https://larcerto.com.br" ]] || fail "resumo fora de ordem: ${fim}"
+  [[ "$(sed -n '2p' <<<"${fim}")" == "Pronto. Abra https://larcerto.com.br" ]] || fail "resumo fora de ordem: ${fim}" || return 1
+  [[ "$(sed -n '3p' <<<"${fim}")" == "Painel: http://192.168.1.250" ]] || fail "sem o painel depois do Pronto: ${fim}"
 }
 
 test_recreate_failure_stops() {
@@ -4225,7 +4229,8 @@ test_start_waits_vip() {
   cabo="$(linha_log_re '^nmcli .*(up|connection up)')"
   api="$(linha_log_re '^curl .*:5000/')"
   [[ -n "${api}" && ( -z "${cabo}" || "${cabo}" -lt "${api}" ) ]] || fail "esperou a API antes de reativar o cabo (${cabo}/${api})" || return 1
-  grep -qx 'API respondendo em 192.168.1.250:5000.' "${T}/out" || fail "sem a linha da API"
+  grep -qx 'API respondendo em 192.168.1.250:5000.' "${T}/out" || fail "sem a linha da API" || return 1
+  grep -qx 'Painel: http://192.168.1.250' "${T}/out" || fail "start sem o endereco do painel"
 }
 
 test_start_vip_timeout() {
@@ -4760,7 +4765,7 @@ test_all_success_output() {
   run_both
   expect_rc 0 || return 1
   grep -qx 'Pronto. Abra https://larcerto.com.br' "${T}/out" || fail "sem a URL da app" || return 1
-  grep -qx 'Painel: https://cloud.larcerto.com.br' "${T}/out" || fail "sem a URL do painel" || return 1
+  grep -qx 'Painel: http://192.168.1.250' "${T}/out" || fail "sem a URL do painel" || return 1
 }
 
 all_break_step() {

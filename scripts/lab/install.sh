@@ -477,6 +477,9 @@ run_steps() {
 
 resumo_sucesso() {
   echo "Pronto. Abra ${DOMAIN_URL}"
+  # O IP abre mesmo sem o cert trust; o nome so ganha o cadeado depois dele.
+  echo "Painel: http://$(vip_address)"
+  echo "Painel com HTTPS: https://${CERT_CLOUD_FQDN} (depois de ./larcerto.sh cert trust)"
   echo "Para o navegador confiar no HTTPS: ./larcerto.sh cert trust (ou importe ${CA_CERT} a mao)."
 }
 
@@ -526,7 +529,6 @@ run_install() {
 run_up() {
   phase_run up up UP_STEPS "$@"
   resumo_sucesso
-  echo "Painel: https://${CERT_CLOUD_FQDN}"
 }
 
 start_app() {
