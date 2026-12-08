@@ -420,7 +420,8 @@ enable_neutron_provider_networks: false
 #enable_neutron_sfc: false
 #enable_neutron_trunk: false
 #enable_neutron_metering: false
-#enable_neutron_port_forwarding: false
+# Ligado por bug do Neutron master: get_ports usa Port.port_forwardings, que so existe com este plugin carregado (sem ele, listar portas da 500).
+enable_neutron_port_forwarding: "yes"
 #enable_nova_serialconsole_proxy: false
 #enable_nova_ssh: true
 #enable_nova_swtpm: false
